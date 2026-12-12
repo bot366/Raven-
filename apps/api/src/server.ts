@@ -111,6 +111,7 @@ export function buildServer(){
    const user=await pool.query("SELECT id,email_verified_at FROM users WHERE email=$1 AND status='active'",[parsed.data.email]);
    if(user.rowCount&&!user.rows[0].email_verified_at){
     const token=await transaction(async client=>{
+     await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[user.rows[0].id]);
      await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE user_id=$1 AND purpose='email_verification' AND consumed_at IS NULL",[user.rows[0].id]);
      return createAuthToken(client,user.rows[0].id,"email_verification",{},24);
     });
@@ -153,6 +154,7 @@ export function buildServer(){
    const user=await pool.query("SELECT id FROM users WHERE email=$1 AND status='active' AND email_verified_at IS NOT NULL",[parsed.data.email]);
    if(user.rowCount){
     const token=await transaction(async client=>{
+     await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[user.rows[0].id]);
      await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE user_id=$1 AND purpose='password_reset' AND consumed_at IS NULL",[user.rows[0].id]);
      return createAuthToken(client,user.rows[0].id,"password_reset",{},1);
     });
@@ -233,6 +235,7 @@ export function buildServer(){
   const exists=await pool.query("SELECT id FROM users WHERE email=$1",[parsed.data.email]);
   if(exists.rowCount)return reply.code(409).send({error:"account_exists",message:"An account already exists for this email."});
   const token=await transaction(async client=>{
+   await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[request.authUser!.id]);
    await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE user_id=$1 AND purpose='invite' AND metadata->>'email'=$2 AND consumed_at IS NULL",[request.authUser!.id,parsed.data.email]);
    return createAuthToken(client,request.authUser!.id,"invite",{email:parsed.data.email},168);
   });
