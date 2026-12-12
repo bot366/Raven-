@@ -25,4 +25,6 @@ Set RAVEN_ADMIN_EMAIL and a strong random RAVEN_ADMIN_BOOTSTRAP_SECRET in the AP
 - Apply migrations through a controlled release process after backup.
 - Monitor rate limits, authentication failures and email delivery failures.
 - Ensure the reverse proxy does not broaden trusted origins.
-\n## Email delivery\nSee [Resend setup](RESEND_SETUP.md) for the full provider and DNS setup, safe secret configuration, and real-inbox acceptance test. Local development previews do not send external email.\n
+
+## Email delivery
+See [Resend setup](RESEND_SETUP.md) for the full provider and DNS setup, safe secret configuration, and real-inbox acceptance test. Local development previews do not send external email.
