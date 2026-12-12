@@ -16,7 +16,7 @@ type AuthUser={id:string;email:string;role:string;plan_id:string;email_verified_
 declare module "fastify"{interface FastifyRequest{authUser?:AuthUser;sessionId?:string;}}
 
 function setSessionCookie(reply:FastifyReply,token:string){
- reply.setCookie(COOKIE,token,{path:"/",httpOnly:true,secure:isProduction,sameSite:"lax",maxAge:config.SESSION_TTL_DAYS*86400});
+ reply.setCookie(COOKIE,token,{path:"/",httpOnly:true,secure:isProduction,sameSite:isProduction?"none":"lax",maxAge:config.SESSION_TTL_DAYS*86400});
 }
 function clearSessionCookie(reply:FastifyReply){reply.clearCookie(COOKIE,{path:"/",httpOnly:true,secure:isProduction,sameSite:"lax"});}
 function makeLink(path:string,token:string){const base=config.WEB_APP_URL.endsWith("/")?config.WEB_APP_URL.slice(0,-1):config.WEB_APP_URL;return base+path+"?token="+encodeURIComponent(token);}
