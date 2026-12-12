@@ -7,9 +7,9 @@
 - Email verification with single-use hashed tokens.
 - Argon2id account password hashing and password policy.
 - Login, logout, logout-all and opaque server-side sessions.
-- Opaque server-side sessions; Secure and HttpOnly cookies; SameSite=Lax locally and SameSite=None+Secure in production for cross-origin frontend/API deployments; exact-origin checks for unsafe requests; credentialed CORS.
+- Opaque server-side sessions; Secure and HttpOnly cookies; SameSite=Lax locally and SameSite=None+Secure in production for cross-origin frontend/API deployments; cookie clearing uses matching SameSite settings; exact-origin checks for unsafe requests; credentialed CORS.
 - Password reset for account authentication only; it does not recover or modify E2EE keys.
-- First Super Administrator bootstrap, restricted to the configured email and environment secret, with password chosen through a one-time emailed setup link.
+- First Super Administrator bootstrap, restricted to the configured email and environment secret, with password chosen through a one-time emailed setup link. Bootstrap retries are serialized with a PostgreSQL advisory lock, invalidate older setup links, and refuse to send a pending setup link if its account email differs from the currently configured administrator email.
 - Super Administrator invitation endpoint and audit record.
 - Global and route-specific rate limits (currently in-memory per API process; multi-instance production deployments need a shared rate-limit store or edge-level enforcement). Fastify proxy trust is disabled unless TRUST_PROXY is set to a specific trusted proxy IP, subnet or named range; configure it for the actual hosting proxy, never blindly trust arbitrary forwarded headers.
 - Minimal account UI and CI workflow.
@@ -31,7 +31,7 @@ Real email delivery requires RESEND_API_KEY and a verified sender domain configu
 ## Initial administrator
 Set RAVEN_ADMIN_EMAIL to the intended administrator mailbox and RAVEN_ADMIN_BOOTSTRAP_SECRET to a high-entropy random secret in the API environment. Configure TRUST_PROXY with the actual trusted proxy IP/subnet or provider-documented trusted range. Leave it blank when directly exposed without a trusted proxy. Never commit either value. Call POST /api/v1/admin/bootstrap with the secret in the JSON body. The service emails a one-time setup link; the administrator chooses their own password in the browser. Bootstrap can issue a replacement link if delivery fails.
 
-## Acceptance checks still required before Stage 1a can close
+## Review notes\n- Code review identified and corrected an administrator-bootstrap race: concurrent bootstrap attempts are serialized, older pending setup tokens are invalidated, and a changed configured administrator email cannot receive a setup link for a different pending account.\n- Session-cookie clearing now uses the same SameSite policy as cookie creation.\n- CI must pass again on the reviewed commit before this branch is considered review-ready.\n\n## Acceptance checks still required before Stage 1a can close
 - CI runs dependency audit, TypeScript frontend/backend builds, a PostgreSQL 16 migration, the end-to-end authentication flow, and email-template tests. CI uses development previews and does not prove external delivery.
 - Apply migration to disposable PostgreSQL and inspect resulting schema.
 - Exercise bootstrap, invitation, registration, email verification, login, session expiry, logout-all, password reset, origin rejection and rate limits.
