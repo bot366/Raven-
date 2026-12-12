@@ -27,7 +27,12 @@ test("Stage 1a end-to-end authentication flow", {skip:process.env.RUN_DB_TESTS!=
   await pool.query("TRUNCATE admin_audit_logs,auth_tokens,sessions,users RESTART IDENTITY CASCADE");
   const bootstrap=await call("POST","/api/v1/admin/bootstrap",{secret:process.env.RAVEN_ADMIN_BOOTSTRAP_SECRET});
   assert.equal(bootstrap.statusCode,202);
+  const supersededAdminSetupToken=takeToken();
+  const bootstrapRetry=await call("POST","/api/v1/admin/bootstrap",{secret:process.env.RAVEN_ADMIN_BOOTSTRAP_SECRET});
+  assert.equal(bootstrapRetry.statusCode,202);
   const adminSetupToken=takeToken();
+  const oldAdminSetup=await call("POST","/api/v1/admin/bootstrap/complete",{token:supersededAdminSetupToken,password:"RavenOldAdminPass123"});
+  assert.equal(oldAdminSetup.statusCode,400);
   const setup=await call("POST","/api/v1/admin/bootstrap/complete",{token:adminSetupToken,password:"RavenAdminPass123"});
   assert.equal(setup.statusCode,200);
   const adminLogin=await call("POST","/api/v1/auth/login",{email:process.env.RAVEN_ADMIN_EMAIL,password:"RavenAdminPass123"});
