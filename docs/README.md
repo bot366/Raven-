@@ -23,6 +23,7 @@ This directory contains the approved V1 architecture and implementation contract
 
 ## Stage 1a implementation
 - [Stage 1a implementation notes](STAGE_1A_IMPLEMENTATION.md)
-- [Environment and deployment setup](ENVIRONMENT_AND_DEPLOYMENT.md)\n- [Resend email delivery setup](RESEND_SETUP.md)
+- [Environment and deployment setup](ENVIRONMENT_AND_DEPLOYMENT.md)
+- [Resend email delivery setup](RESEND_SETUP.md)
 
 The authentication foundation is implemented on the Stage 1a feature branch. Its automated build, dependency audit, PostgreSQL migration and authentication integration tests run in GitHub Actions. This does not constitute production security approval or a production deployment.
