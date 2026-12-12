@@ -32,10 +32,10 @@ Real email delivery requires RESEND_API_KEY and a verified sender domain configu
 Set RAVEN_ADMIN_EMAIL to the intended administrator mailbox and RAVEN_ADMIN_BOOTSTRAP_SECRET to a high-entropy random secret in the API environment. Configure TRUST_PROXY with the actual trusted proxy IP/subnet or provider-documented trusted range. Leave it blank when directly exposed without a trusted proxy. Never commit either value. Call POST /api/v1/admin/bootstrap with the secret in the JSON body. The service emails a one-time setup link; the administrator chooses their own password in the browser. Bootstrap can issue a replacement link if delivery fails.
 
 ## Acceptance checks still required before Stage 1a can close
-- CI currently runs a dependency audit with no high-severity findings, the TypeScript frontend/backend builds, a PostgreSQL 16 migration, and five passing tests including the end-to-end authentication flow.
+- CI runs dependency audit, TypeScript frontend/backend builds, a PostgreSQL 16 migration, the end-to-end authentication flow, and email-template tests. CI uses development previews and does not prove external delivery.
 - Apply migration to disposable PostgreSQL and inspect resulting schema.
 - Exercise bootstrap, invitation, registration, email verification, login, session expiry, logout-all, password reset, origin rejection and rate limits.
 - Verify real email delivery using the provider test inbox; CI uses development email previews and does not prove external delivery. Later test real delivery after sender-domain verification.
 - Run dependency/security audits and inspect behavior behind the selected reverse proxy.
-- Review token-consumption races, concurrent bootstrap and invitation retries. The bootstrap flow can reissue a fresh setup link after email delivery failure.
+- Automated coverage checks invitation email binding/reuse, verification-token replacement/reuse, password-reset-token replacement, and the end-to-end authentication flow. Continue reviewing concurrency and rate-limit behavior. Bootstrap and invitation flows can safely retry after delivery failures.
 - Do not deploy, run production migrations or merge to main without explicit approval.
