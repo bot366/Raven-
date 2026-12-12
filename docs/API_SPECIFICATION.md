@@ -2,7 +2,7 @@
 
 **Version:** 1.1  
 **Base path:** /api/v1  
-**Status:** Consolidated Stage 0 draft
+**Status:** Architecture contract; Stage 1a authentication subset implemented on its feature branch
 
 ## 1. General rules
 - JSON APIs over HTTPS.
@@ -25,7 +25,7 @@
 - GET/PATCH /users/me
 - GET /users/lookup
 
-Email verification and password reset use hashed single-use auth_tokens. Session cookies are Secure, HttpOnly and SameSite; apply CSRF protections appropriate to deployment.
+Email verification, invitations and password reset use hashed single-use auth_tokens. Session cookies are Secure and HttpOnly; production uses SameSite=None for a cross-origin frontend/API, combined with strict Origin validation on unsafe requests. Use HTTPS.
 
 ## 3. Key management
 - POST /keys/register
