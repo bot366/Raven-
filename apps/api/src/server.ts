@@ -39,7 +39,7 @@ async function authenticate(request:FastifyRequest,reply:FastifyReply){
  await pool.query("UPDATE sessions SET last_seen_at=now() WHERE id=$1",[user.session_id]);
 }
 async function requireVerified(request:FastifyRequest,reply:FastifyReply){
- if(!request.authUser?.email_verified_at){reply.code(403).send({error:"email_not_verified",message:"Verify your email first."});}
+ if(!request.authUser?.email_verified_at){return reply.code(403).send({error:"email_not_verified",message:"Verify your email first."});}
 }
 async function requireSuperAdmin(request:FastifyRequest,reply:FastifyReply){
  if(request.authUser?.role!=="super_admin"){reply.code(403).send({error:"forbidden",message:"Super Administrator access required."});}
@@ -54,7 +54,7 @@ export function buildServer(){
  app.addHook("onRequest",async(request,reply)=>{
   if(["GET","HEAD","OPTIONS"].includes(request.method)||request.url.startsWith("/health"))return;
   if(!request.headers.origin||request.headers.origin!==config.APP_ORIGIN){
-   reply.code(403).send({error:"origin_rejected",message:"Request origin is not allowed."});
+   return reply.code(403).send({error:"origin_rejected",message:"Request origin is not allowed."});
   }
  });
  app.get("/health",async()=>({status:"ok"}));
@@ -121,7 +121,7 @@ export function buildServer(){
   const result=await pool.query("SELECT id,email,password_hash,role,plan_id,email_verified_at,status FROM users WHERE email=$1",[parsed.data.email]);
   const user=result.rows[0];
   const valid=user?await verifyPassword(user.password_hash,parsed.data.password):false;
-  if(!valid||user.status!=="active")return reply.code(401).send({error:"invalid_credentials",message:"Email or password is incorrect."});
+  if(!user||!valid||user.status!=="active")return reply.code(401).send({error:"invalid_credentials",message:"Email or password is incorrect."});
   if(!user.email_verified_at)return reply.code(403).send({error:"email_not_verified",message:"Verify your email before signing in."});
   const token=createToken(),expires=new Date(Date.now()+config.SESSION_TTL_DAYS*86400000);
   await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at,last_seen_at) VALUES(gen_random_uuid(),$1,$2,$3,now())",[user.id,hashToken(token),expires]);
@@ -174,8 +174,17 @@ export function buildServer(){
   const parsed=z.object({secret:z.string().min(24).max(512)}).safeParse(request.body);
   if(!parsed.success||!config.RAVEN_ADMIN_EMAIL||!config.RAVEN_ADMIN_BOOTSTRAP_SECRET||!constantTimeEqual(parsed.data.secret,config.RAVEN_ADMIN_BOOTSTRAP_SECRET))
    return reply.code(403).send({error:"bootstrap_unavailable",message:"Bootstrap is unavailable."});
-  const existing=await pool.query("SELECT id FROM users WHERE role IN ('super_admin','pending_admin') LIMIT 1");
-  if(existing.rowCount)return reply.code(409).send({error:"bootstrap_completed",message:"Initial administrator setup has already started."});
+  const existing=await pool.query("SELECT id,role FROM users WHERE role IN ('super_admin','pending_admin') LIMIT 1");
+  if(existing.rowCount&&existing.rows[0].role==="super_admin")return reply.code(409).send({error:"bootstrap_completed",message:"Initial administrator already exists."});
+  if(existing.rowCount&&existing.rows[0].role==="pending_admin"){
+   const retryToken=await transaction(async client=>{
+    await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE user_id=$1 AND purpose='admin_bootstrap' AND consumed_at IS NULL",[existing.rows[0].id]);
+    return createAuthToken(client,existing.rows[0].id,"admin_bootstrap",{},1);
+   });
+   try{await sendMail(config.RAVEN_ADMIN_EMAIL,"Set up your Raven Works administrator account",'<p>Complete your initial administrator setup.</p><p><a href="'+makeLink("/admin/setup",retryToken)+'">Set administrator password</a></p><p>This link expires in one hour.</p>');}
+   catch(error){request.log.error({error},"Administrator setup email resend failed");return reply.code(503).send({error:"email_unavailable",message:"Setup email could not be sent. Retry bootstrap shortly."});}
+   return reply.code(202).send({message:"Setup instructions were sent to the configured administrator email."});
+  }
   let token="";
   try{
    token=await transaction(async client=>{
@@ -187,7 +196,8 @@ export function buildServer(){
     return createAuthToken(client,user.rows[0].id,"admin_bootstrap",{},1);
    });
   }catch(error){request.log.error({error},"Admin bootstrap could not start");return reply.code(409).send({error:"bootstrap_unavailable",message:"Bootstrap could not be completed. Check server configuration."});}
-  await sendMail(config.RAVEN_ADMIN_EMAIL,"Set up your Raven Works administrator account",'<p>Complete your initial administrator setup.</p><p><a href="'+makeLink("/admin/setup",token)+'">Set administrator password</a></p><p>This link expires in one hour.</p>');
+  try{await sendMail(config.RAVEN_ADMIN_EMAIL,"Set up your Raven Works administrator account",'<p>Complete your initial administrator setup.</p><p><a href="'+makeLink("/admin/setup",token)+'">Set administrator password</a></p><p>This link expires in one hour.</p>');}
+  catch(error){request.log.error({error},"Administrator setup email failed; retry bootstrap to issue a fresh link.");return reply.code(503).send({error:"email_unavailable",message:"Setup email could not be sent. Retry bootstrap shortly."});}
   return reply.code(202).send({message:"Setup instructions were sent to the configured administrator email."});
  });
 

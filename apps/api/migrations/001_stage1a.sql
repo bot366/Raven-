@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique ON users(lower(email));
 CREATE INDEX IF NOT EXISTS users_plan_id_idx ON users(plan_id);
+CREATE UNIQUE INDEX IF NOT EXISTS users_single_admin_bootstrap_idx ON users(role) WHERE role IN ('super_admin','pending_admin');
 CREATE TABLE IF NOT EXISTS sessions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
