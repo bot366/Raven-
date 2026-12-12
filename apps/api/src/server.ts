@@ -6,7 +6,7 @@ import rateLimit from "@fastify/rate-limit";
 import { z } from "zod";
 import { pool, transaction } from "./db.js";
 import { config, isProduction } from "./config.js";
-import { createToken, hashToken, hashPassword, verifyPassword, validatePassword, constantTimeEqual } from "./security.js";
+import { createToken, hashToken, hashPassword, verifyPassword, validatePassword, constantTimeEqual } from "./security.js";\nconst dummyPasswordHash=hashPassword("RavenDummyPassword123");
 import { sendMail, verificationEmail, inviteEmail, resetEmail } from "./mailer.js";
 
 const COOKIE=isProduction?"__Host-raven_session":"raven_session";
@@ -46,7 +46,7 @@ async function requireSuperAdmin(request:FastifyRequest,reply:FastifyReply){
 }
 
 export function buildServer(){
- const app=Fastify({logger:true,trustProxy:false,bodyLimit:65536});
+ const app=Fastify({logger:true,trustProxy:isProduction?config.TRUST_PROXY_HOPS:false,bodyLimit:65536});
  app.register(helmet,{contentSecurityPolicy:false});
  app.register(cookie);
  app.register(cors,{origin:config.APP_ORIGIN,credentials:true,methods:["GET","POST","PATCH","DELETE","OPTIONS"]});
@@ -120,7 +120,7 @@ export function buildServer(){
   if(!parsed.success)return reply.code(400).send({error:"invalid_request",message:"Email and password are required."});
   const result=await pool.query("SELECT id,email,password_hash,role,plan_id,email_verified_at,status FROM users WHERE email=$1",[parsed.data.email]);
   const user=result.rows[0];
-  const valid=user?await verifyPassword(user.password_hash,parsed.data.password):false;
+  const passwordHash=user?user.password_hash:await dummyPasswordHash;\n  const valid=await verifyPassword(passwordHash,parsed.data.password);
   if(!user||!valid||user.status!=="active")return reply.code(401).send({error:"invalid_credentials",message:"Email or password is incorrect."});
   if(!user.email_verified_at)return reply.code(403).send({error:"email_not_verified",message:"Verify your email before signing in."});
   const token=createToken(),expires=new Date(Date.now()+config.SESSION_TTL_DAYS*86400000);
