@@ -31,7 +31,12 @@ Real email delivery requires RESEND_API_KEY and a verified sender domain configu
 ## Initial administrator
 Set RAVEN_ADMIN_EMAIL to the intended administrator mailbox and RAVEN_ADMIN_BOOTSTRAP_SECRET to a high-entropy random secret in the API environment. Configure TRUST_PROXY with the actual trusted proxy IP/subnet or provider-documented trusted range. Leave it blank when directly exposed without a trusted proxy. Never commit either value. Call POST /api/v1/admin/bootstrap with the secret in the JSON body. The service emails a one-time setup link; the administrator chooses their own password in the browser. Bootstrap can issue a replacement link if delivery fails.
 
-## Review notes\n- Code review identified and corrected an administrator-bootstrap race: concurrent bootstrap attempts are serialized, older pending setup tokens are invalidated, and a changed configured administrator email cannot receive a setup link for a different pending account.\n- Session-cookie clearing now uses the same SameSite policy as cookie creation.\n- CI must pass again on the reviewed commit before this branch is considered review-ready.\n\n## Acceptance checks still required before Stage 1a can close
+## Review notes
+- Code review identified and corrected an administrator-bootstrap race: concurrent bootstrap attempts are serialized, older pending setup tokens are invalidated, and a changed configured administrator email cannot receive a setup link for a different pending account.
+- Session-cookie clearing now uses the same SameSite policy as cookie creation.
+- CI must pass again on the reviewed commit before this branch is considered review-ready.
+
+## Acceptance checks still required before Stage 1a can close
 - CI runs dependency audit, TypeScript frontend/backend builds, a PostgreSQL 16 migration, the end-to-end authentication flow, and email-template tests. CI uses development previews and does not prove external delivery.
 - Apply migration to disposable PostgreSQL and inspect resulting schema.
 - Exercise bootstrap, invitation, registration, email verification, login, session expiry, logout-all, password reset, origin rejection and rate limits.
