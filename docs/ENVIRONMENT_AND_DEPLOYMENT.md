@@ -19,9 +19,10 @@ Set RAVEN_ADMIN_EMAIL and a strong random RAVEN_ADMIN_BOOTSTRAP_SECRET in the AP
 ## Production checklist
 - Use HTTPS for frontend and API.
 - Configure exact APP_ORIGIN and WEB_APP_URL values; configure VITE_API_BASE_URL at frontend build time.
-- Set RESEND_API_KEY and a verified MAIL_FROM sender domain.
+- Set RESEND_API_KEY and MAIL_FROM to an address on a verified Resend sender domain. Follow [Resend setup](RESEND_SETUP.md). Production startup rejects missing Resend credentials or the example sender placeholder.
 - Store secrets in deployment secret storage, not repository files.
 - Use managed PostgreSQL with TLS and backups.
 - Apply migrations through a controlled release process after backup.
 - Monitor rate limits, authentication failures and email delivery failures.
 - Ensure the reverse proxy does not broaden trusted origins.
+\n## Email delivery\nSee [Resend setup](RESEND_SETUP.md) for the full provider and DNS setup, safe secret configuration, and real-inbox acceptance test. Local development previews do not send external email.\n
