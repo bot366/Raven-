@@ -1,14 +1,16 @@
 # Raven Works
 
-Raven Works is a planned web application for secure, resumable large-file transfers over unreliable networks.
+Raven Works is a web application for secure, resumable large-file transfers over unreliable networks.
 
 **V1 architecture:** browser-side end-to-end encryption, Cloudflare R2 Standard object storage, PostgreSQL metadata, resumable 8 MiB chunks, asynchronous delivery and optional live delivery from verified chunks.
 
 ## Current status
 
-The approved architecture is documented in [docs/](docs/README.md). This branch is for Stage 0 documentation consolidation and the subsequent controlled V1 rebuild.
-
-**Important:** The existing application code and deployment configuration predate the approved V1 architecture. They still contain legacy transfer/storage paths. Do not treat those paths as implementation of the approved Cloudflare R2 design. Do not deploy this branch or run production migrations as part of documentation work.
+- Stage 0 architecture and API contracts are documented in [docs/](docs/README.md).
+- Stage 1a implementation is underway on `raven-v1-stage1a-auth`.
+- The current branch contains the React + TypeScript web workspace, Fastify + TypeScript API, initial PostgreSQL authentication migration, invite-only account flow, email verification, secure sessions, password reset, administrator bootstrap and CI checks.
+- Stage 1a is not complete until integration testing against PostgreSQL and email delivery is completed.
+- Stage 1b browser key management and encryption are deliberately not included and require separate approval.
 
 ## Core requirements
 
@@ -19,7 +21,7 @@ The approved architecture is documented in [docs/](docs/README.md). This branch 
 - Registered and guest recipients are supported.
 - Quota accounting, expiry, revocation and cleanup are reliable and auditable.
 
-## Technology direction
+## Technology
 
 - Frontend: React + TypeScript
 - Backend: Node.js + Fastify
@@ -28,11 +30,22 @@ The approved architecture is documented in [docs/](docs/README.md). This branch 
 - Sessions: secure server-managed cookies
 - Live status: WebSockets, with REST/database state authoritative
 
+## Local development
+
+Requirements: Node.js 22+, npm 10+ and PostgreSQL 14+.
+
+1. Copy `.env.example` to `.env` and configure `DATABASE_URL`.
+2. Run `npm install`.
+3. Apply `apps/api/migrations/001_stage1a.sql` to a disposable local database.
+4. Run `npm run dev` for the API.
+5. Run `npm run dev:web` for the web application.
+6. Configure `VITE_API_BASE_URL` to point to the API origin.
+
+See [Stage 1a implementation notes](docs/STAGE_1A_IMPLEMENTATION.md) and [environment setup](docs/ENVIRONMENT_AND_DEPLOYMENT.md).
+
 ## Documentation
 
 Start with [docs/DESIGN.md](docs/DESIGN.md), then review the [database](docs/DATABASE.md), [encryption](docs/ENCRYPTION.md), [chunk protocol](docs/CHUNK_PROTOCOL.md), [cleanup policy](docs/EXPIRATION_AND_CLEANUP.md), [API specification](docs/API_SPECIFICATION.md), and [implementation roadmap](docs/IMPLEMENTATION_ROADMAP.md).
-
-API details are in [docs/contracts/](docs/README.md#api-contracts).
 
 ## Development safety
 
