@@ -47,7 +47,7 @@ async function requireSuperAdmin(request:FastifyRequest,reply:FastifyReply){
 }
 
 export function buildServer(){
- const app=Fastify({logger:true,trustProxy:isProduction?config.TRUST_PROXY_HOPS:false,bodyLimit:65536});
+ const app=Fastify({logger:true,trustProxy:isProduction&&config.TRUST_PROXY?config.TRUST_PROXY:false,bodyLimit:65536});
  app.register(helmet,{contentSecurityPolicy:false});
  app.register(cookie);
  app.register(cors,{origin:config.APP_ORIGIN,credentials:true,methods:["GET","POST","PATCH","DELETE","OPTIONS"]});

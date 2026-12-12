@@ -11,7 +11,7 @@
 - Password reset for account authentication only; it does not recover or modify E2EE keys.
 - First Super Administrator bootstrap, restricted to the configured email and environment secret, with password chosen through a one-time emailed setup link.
 - Super Administrator invitation endpoint and audit record.
-- Global and route-specific rate limits (currently in-memory per API process; multi-instance production deployments need a shared rate-limit store or edge-level enforcement). A configurable trusted-proxy hop count is used for client-IP rate-limit keys; set it to match the actual hosting proxy chain.
+- Global and route-specific rate limits (currently in-memory per API process; multi-instance production deployments need a shared rate-limit store or edge-level enforcement). Fastify proxy trust is disabled unless TRUST_PROXY is set to a specific trusted proxy IP, subnet or named range; configure it for the actual hosting proxy, never blindly trust arbitrary forwarded headers.
 - Minimal account UI and CI workflow.
 
 ## Explicitly outside Stage 1a
@@ -29,7 +29,7 @@ No browser keypair generation, encryption unlock, recovery phrase, key wrapping,
 Real email delivery requires RESEND_API_KEY and a verified sender domain configured through MAIL_FROM. In development, if no key is set, the API logs a preview email containing the verification/setup link. Production fails closed when email delivery is not configured. Until a verified sending domain exists, test flows with the provider test inbox.
 
 ## Initial administrator
-Set RAVEN_ADMIN_EMAIL to the intended administrator mailbox and RAVEN_ADMIN_BOOTSTRAP_SECRET to a high-entropy random secret in the API environment. Configure TRUST_PROXY_HOPS for the actual reverse-proxy chain (use 0 when directly exposed without a trusted proxy). Never commit either value. Call POST /api/v1/admin/bootstrap with the secret in the JSON body. The service emails a one-time setup link; the administrator chooses their own password in the browser. Bootstrap can issue a replacement link if delivery fails.
+Set RAVEN_ADMIN_EMAIL to the intended administrator mailbox and RAVEN_ADMIN_BOOTSTRAP_SECRET to a high-entropy random secret in the API environment. Configure TRUST_PROXY with the actual trusted proxy IP/subnet or provider-documented trusted range. Leave it blank when directly exposed without a trusted proxy. Never commit either value. Call POST /api/v1/admin/bootstrap with the secret in the JSON body. The service emails a one-time setup link; the administrator chooses their own password in the browser. Bootstrap can issue a replacement link if delivery fails.
 
 ## Acceptance checks still required before Stage 1a can close
 - CI currently runs a dependency audit with no high-severity findings, the TypeScript frontend/backend builds, a PostgreSQL 16 migration, and five passing tests including the end-to-end authentication flow.

@@ -2,7 +2,7 @@ import { z } from "zod";
 const schema=z.object({
  NODE_ENV:z.enum(["development","test","production"]).default("development"),
  PORT:z.coerce.number().int().min(1).max(65535).default(4000),
- TRUST_PROXY_HOPS:z.coerce.number().int().min(0).max(10).default(1),
+ TRUST_PROXY:z.string().optional().default(""),
  DATABASE_URL:z.string().min(1), APP_ORIGIN:z.string().url(),
  SESSION_TTL_DAYS:z.coerce.number().int().min(1).max(30).default(7),
  SESSION_IDLE_TTL_HOURS:z.coerce.number().int().min(1).max(168).default(24),
