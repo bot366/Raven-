@@ -232,8 +232,16 @@ export function buildServer(){
   if(!parsed.success)return reply.code(400).send({error:"invalid_request",message:"A valid email is required."});
   const exists=await pool.query("SELECT id FROM users WHERE email=$1",[parsed.data.email]);
   if(exists.rowCount)return reply.code(409).send({error:"account_exists",message:"An account already exists for this email."});
-  const token=await createAuthToken(pool,request.authUser!.id,"invite",{email:parsed.data.email},168);
-  await sendMail(parsed.data.email,"Your Raven Works invitation",inviteEmail(makeLink("/register",token)));
+  const token=await transaction(async client=>{
+   await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE user_id=$1 AND purpose='invite' AND metadata->>'email'=$2 AND consumed_at IS NULL",[request.authUser!.id,parsed.data.email]);
+   return createAuthToken(client,request.authUser!.id,"invite",{email:parsed.data.email},168);
+  });
+  try{await sendMail(parsed.data.email,"Your Raven Works invitation",inviteEmail(makeLink("/register",token)));}
+  catch(error){
+   request.log.error({error},"Invitation email delivery failed");
+   await pool.query("UPDATE auth_tokens SET consumed_at=now() WHERE token_hash=$1 AND purpose='invite'",[hashToken(token)]);
+   return reply.code(503).send({error:"email_unavailable",message:"Invitation email could not be sent. Retry issuing the invitation."});
+  }
   await pool.query("INSERT INTO admin_audit_logs(id,actor_user_id,action,target_type,target_id,metadata) VALUES(gen_random_uuid(),$1,'invite.created','email',NULL,$2)",[request.authUser!.id,{email:parsed.data.email}]);
   return reply.code(201).send({message:"Invitation sent."});
  });
