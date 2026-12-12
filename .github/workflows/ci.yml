@@ -6,6 +6,28 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: raven_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d raven_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      RUN_DB_TESTS: "true"
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/raven_test
+      APP_ORIGIN: http://localhost:5173
+      WEB_APP_URL: http://localhost:5173
+      RAVEN_ADMIN_EMAIL: admin@example.com
+      RAVEN_ADMIN_BOOTSTRAP_SECRET: test-bootstrap-secret-that-is-long-enough
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -13,5 +35,6 @@ jobs:
           node-version: 22
       - run: npm install
       - run: npm audit --audit-level=high
+      - run: psql "$DATABASE_URL" -f apps/api/migrations/001_stage1a.sql
       - run: npm run build
       - run: npm test

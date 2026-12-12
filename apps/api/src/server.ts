@@ -236,7 +236,7 @@ export function buildServer(){
  return app;
 }
 
-const app=buildServer();
 if(process.env.NODE_ENV!=="test"){
+ const app=buildServer();
  app.listen({port:config.PORT,host:"0.0.0.0"}).catch(error=>{app.log.error(error);process.exit(1);});
 }
