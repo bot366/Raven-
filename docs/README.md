@@ -21,5 +21,8 @@ This directory contains the approved V1 architecture and implementation contract
 - [Storage and quota](contracts/STORAGE_API_CONTRACTS.md)
 - [Administration](contracts/ADMIN_API_CONTRACTS.md)
 
-## Status
-Architecture decisions have been approved. These documents are the consolidated Stage 0 draft, not evidence that the implementation exists or has passed production security review. R2 provider behavior, the complete cryptographic wire protocol, migrations and all implementation stages require tests and review. Production services and the default branch have not been changed by this documentation branch.
+## Stage 1a implementation
+- [Stage 1a implementation notes](STAGE_1A_IMPLEMENTATION.md)
+- [Environment and deployment setup](ENVIRONMENT_AND_DEPLOYMENT.md)
+
+The authentication foundation is implemented on the Stage 1a feature branch. Its automated build, dependency audit, PostgreSQL migration and authentication integration tests run in GitHub Actions. This does not constitute production security approval or a production deployment.

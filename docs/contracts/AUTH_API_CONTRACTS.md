@@ -27,5 +27,5 @@ Use auth_tokens purpose=password_reset, single-use and short-lived. Reset accoun
 ## Session and CSRF rules
 Store only a hash of the opaque session token. Rotate after authentication and privilege changes. Apply Origin/CSRF protections to cookie-authenticated state changes. Never put session tokens in localStorage. Provide configurable idle and absolute expiry, current-device logout and all-device logout.
 
-## Stage 1a scope
+## Administrator bootstrap and invitations\n- POST /admin/bootstrap accepts the environment-protected bootstrap secret and starts setup only for the configured administrator email.\n- POST /admin/bootstrap/complete consumes a one-time email link and lets the administrator choose a password.\n- POST /admin/invites is Super Administrator-only; it creates a single-use, email-bound invite and records an audit event.\n\n## Stage 1a scope
 Invite-only registration, email verification, login/logout, secure sessions, rate limits, admin bootstrap and plan linkage. Browser keypair and encryption unlock belong to Stage 1b and require separate approval.
