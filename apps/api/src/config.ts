@@ -1,0 +1,16 @@
+import { z } from "zod";
+const schema=z.object({
+ NODE_ENV:z.enum(["development","test","production"]).default("development"),
+ PORT:z.coerce.number().int().min(1).max(65535).default(4000),
+ DATABASE_URL:z.string().min(1), APP_ORIGIN:z.string().url(),
+ SESSION_TTL_DAYS:z.coerce.number().int().min(1).max(30).default(7),
+ SESSION_IDLE_TTL_HOURS:z.coerce.number().int().min(1).max(168).default(24),
+ RESEND_API_KEY:z.string().optional().default(""),
+ MAIL_FROM:z.string().min(3).default("Raven Works <no-reply@example.com>"),
+ WEB_APP_URL:z.string().url(), RAVEN_ADMIN_EMAIL:z.string().email().optional().default(""),
+ RAVEN_ADMIN_BOOTSTRAP_SECRET:z.string().optional().default("")
+});
+const parsed=schema.safeParse(process.env);
+if(!parsed.success) throw new Error("Invalid environment configuration: "+parsed.error.issues.map(x=>x.path.join(".")).join(", "));
+export const config=parsed.data;
+export const isProduction=config.NODE_ENV==="production";
