@@ -1,6 +1,5 @@
 import { config,isProduction } from "./config.js";
 
-type EmailKind="verification"|"invitation"|"password-reset"|"admin-setup";
 const escapeHtml=(value:string)=>value.replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]!));
 function emailLayout(title:string,body:string,actionLabel:string,url:string,expiry:string){
  const safeUrl=escapeHtml(url);
