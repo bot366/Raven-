@@ -15,7 +15,8 @@ const parsed=schema.safeParse(process.env);
 if(!parsed.success) throw new Error("Invalid environment configuration: "+parsed.error.issues.map(x=>x.path.join(".")).join(", "));
 if(parsed.data.NODE_ENV==="production"){
  if(!parsed.data.RESEND_API_KEY)throw new Error("RESEND_API_KEY is required in production.");
- if(!process.env.MAIL_FROM?.trim()||/example\.(com|net|org)/i.test(parsed.data.MAIL_FROM))throw new Error("MAIL_FROM must be explicitly configured with an address on your verified sending domain in production.");
+ const sender=parsed.data.MAIL_FROM.match(/<([^<>]+)>/)?.[1]??parsed.data.MAIL_FROM;
+ if(!process.env.MAIL_FROM?.trim()||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender)||/example\.(com|net|org)/i.test(sender))throw new Error("MAIL_FROM must be explicitly configured with a valid address on your verified sending domain in production.");
 }
 export const config=parsed.data;
 export const isProduction=config.NODE_ENV==="production";
