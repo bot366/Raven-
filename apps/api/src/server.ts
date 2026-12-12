@@ -20,7 +20,7 @@ declare module "fastify"{interface FastifyRequest{authUser?:AuthUser;sessionId?:
 function setSessionCookie(reply:FastifyReply,token:string){
  reply.setCookie(COOKIE,token,{path:"/",httpOnly:true,secure:isProduction,sameSite:isProduction?"none":"lax",maxAge:config.SESSION_TTL_DAYS*86400});
 }
-function clearSessionCookie(reply:FastifyReply){reply.clearCookie(COOKIE,{path:"/",httpOnly:true,secure:isProduction,sameSite:"lax"});}
+function clearSessionCookie(reply:FastifyReply){reply.clearCookie(COOKIE,{path:"/",httpOnly:true,secure:isProduction,sameSite:isProduction?"none":"lax"});}
 function makeLink(path:string,token:string){const base=config.WEB_APP_URL.endsWith("/")?config.WEB_APP_URL.slice(0,-1):config.WEB_APP_URL;return base+path+"?token="+encodeURIComponent(token);}
 function generic(){return {message:"If the request can be completed, instructions will be sent to the supplied email address."};}
 async function createAuthToken(client:any,userId:string,purpose:string,metadata:object={},hours=24){
@@ -185,33 +185,41 @@ export function buildServer(){
   const parsed=z.object({secret:z.string().min(24).max(512)}).safeParse(request.body);
   if(!parsed.success||!config.RAVEN_ADMIN_EMAIL||!config.RAVEN_ADMIN_BOOTSTRAP_SECRET||!constantTimeEqual(parsed.data.secret,config.RAVEN_ADMIN_BOOTSTRAP_SECRET))
    return reply.code(403).send({error:"bootstrap_unavailable",message:"Bootstrap is unavailable."});
-  const existing=await pool.query("SELECT id,role FROM users WHERE role IN ('super_admin','pending_admin') LIMIT 1");
-  if(existing.rowCount&&existing.rows[0].role==="super_admin")return reply.code(409).send({error:"bootstrap_completed",message:"Initial administrator already exists."});
-  if(existing.rowCount&&existing.rows[0].role==="pending_admin"){
-   const retryToken=await transaction(async client=>{
-    await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE user_id=$1 AND purpose='admin_bootstrap' AND consumed_at IS NULL",[existing.rows[0].id]);
-    return createAuthToken(client,existing.rows[0].id,"admin_bootstrap",{},1);
-   });
-   try{await sendMail(config.RAVEN_ADMIN_EMAIL,"Set up your Raven Works administrator account",adminSetupEmail(makeLink("/admin/setup",retryToken)));}
-   catch(error){request.log.error({error},"Administrator setup email resend failed");return reply.code(503).send({error:"email_unavailable",message:"Setup email could not be sent. Retry bootstrap shortly."});}
-   return reply.code(202).send({message:"Setup instructions were sent to the configured administrator email."});
-  }
   let token="";
+  let state:"created"|"pending"|"completed"|"email_mismatch"="created";
   try{
-   token=await transaction(async client=>{
+   state=await transaction(async client=>{
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('raven-admin-bootstrap'))");
+    const existing=await client.query("SELECT id,role,email FROM users WHERE role IN ('super_admin','pending_admin') LIMIT 1 FOR UPDATE");
+    if(existing.rowCount&&existing.rows[0].role==="super_admin")return "completed";
+    if(existing.rowCount&&existing.rows[0].role==="pending_admin"){
+     if(String(existing.rows[0].email).toLowerCase()!==config.RAVEN_ADMIN_EMAIL.toLowerCase())return "email_mismatch";
+     await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE user_id=$1 AND purpose='admin_bootstrap' AND consumed_at IS NULL",[existing.rows[0].id]);
+     token=await createAuthToken(client,existing.rows[0].id,"admin_bootstrap",{},1);
+     return "pending";
+    }
     const found=await client.query("SELECT id FROM users WHERE lower(email)=lower($1)",[config.RAVEN_ADMIN_EMAIL]);
     if(found.rowCount)throw new Error("ADMIN_EMAIL_EXISTS");
     const plan=await client.query("SELECT id FROM plans WHERE slug='free' AND is_active=true");
     if(!plan.rowCount)throw new Error("DEFAULT_PLAN_MISSING");
     const user=await client.query("INSERT INTO users(id,email,password_hash,role,plan_id,status) VALUES(gen_random_uuid(),$1,'!pending!','pending_admin',$2,'active') RETURNING id",[config.RAVEN_ADMIN_EMAIL,plan.rows[0].id]);
-    return createAuthToken(client,user.rows[0].id,"admin_bootstrap",{},1);
+    token=await createAuthToken(client,user.rows[0].id,"admin_bootstrap",{},1);
+    return "created";
    });
-  }catch(error){request.log.error({error},"Admin bootstrap could not start");return reply.code(409).send({error:"bootstrap_unavailable",message:"Bootstrap could not be completed. Check server configuration."});}
+  }catch(error){
+   request.log.error({error},"Admin bootstrap could not start");
+   return reply.code(409).send({error:"bootstrap_unavailable",message:"Bootstrap could not be completed. Check server configuration."});
+  }
+  if(state==="completed")return reply.code(409).send({error:"bootstrap_completed",message:"Initial administrator already exists."});
+  if(state==="email_mismatch")return reply.code(409).send({error:"bootstrap_email_mismatch",message:"The pending administrator email does not match the configured bootstrap email. Contact the operator to resolve the setup safely."});
   try{await sendMail(config.RAVEN_ADMIN_EMAIL,"Set up your Raven Works administrator account",adminSetupEmail(makeLink("/admin/setup",token)));}
-  catch(error){request.log.error({error},"Administrator setup email failed; retry bootstrap to issue a fresh link.");return reply.code(503).send({error:"email_unavailable",message:"Setup email could not be sent. Retry bootstrap shortly."});}
+  catch(error){
+   request.log.error({error},"Administrator setup email failed; retry bootstrap to issue a fresh link.");
+   return reply.code(503).send({error:"email_unavailable",message:"Setup email could not be sent. Retry bootstrap shortly."});
+  }
   return reply.code(202).send({message:"Setup instructions were sent to the configured administrator email."});
  });
-
+ 
  app.post("/api/v1/admin/bootstrap/complete",{config:{rateLimit:{max:5,timeWindow:"15 minutes"}}},async(request,reply)=>{
   const parsed=z.object({token:tokenSchema,password:z.string().min(12).max(128)}).safeParse(request.body);
   if(!parsed.success)return reply.code(400).send({error:"invalid_request",message:"A valid setup token and password are required."});
