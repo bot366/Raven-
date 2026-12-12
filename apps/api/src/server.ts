@@ -7,8 +7,9 @@ import { z } from "zod";
 import { pool, transaction } from "./db.js";
 import { config, isProduction } from "./config.js";
 import { createToken, hashToken, hashPassword, verifyPassword, validatePassword, constantTimeEqual } from "./security.js";
-const dummyPasswordHash=hashPassword("RavenDummyPassword123");
 import { sendMail, verificationEmail, inviteEmail, resetEmail } from "./mailer.js";
+
+const dummyPasswordHash=hashPassword("RavenDummyPassword123");
 
 const COOKIE=isProduction?"__Host-raven_session":"raven_session";
 const emailSchema=z.string().trim().email().max(254).transform(v=>v.toLowerCase());
