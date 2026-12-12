@@ -6,7 +6,8 @@ import rateLimit from "@fastify/rate-limit";
 import { z } from "zod";
 import { pool, transaction } from "./db.js";
 import { config, isProduction } from "./config.js";
-import { createToken, hashToken, hashPassword, verifyPassword, validatePassword, constantTimeEqual } from "./security.js";\nconst dummyPasswordHash=hashPassword("RavenDummyPassword123");
+import { createToken, hashToken, hashPassword, verifyPassword, validatePassword, constantTimeEqual } from "./security.js";
+const dummyPasswordHash=hashPassword("RavenDummyPassword123");
 import { sendMail, verificationEmail, inviteEmail, resetEmail } from "./mailer.js";
 
 const COOKIE=isProduction?"__Host-raven_session":"raven_session";
