@@ -19,7 +19,7 @@ function setSessionCookie(reply:FastifyReply,token:string){
  reply.setCookie(COOKIE,token,{path:"/",httpOnly:true,secure:isProduction,sameSite:"lax",maxAge:config.SESSION_TTL_DAYS*86400});
 }
 function clearSessionCookie(reply:FastifyReply){reply.clearCookie(COOKIE,{path:"/",httpOnly:true,secure:isProduction,sameSite:"lax"});}
-function makeLink(path:string,token:string){return config.WEB_APP_URL.replace(/\\/$/,"")+path+"?token="+encodeURIComponent(token);}
+function makeLink(path:string,token:string){const base=config.WEB_APP_URL.endsWith("/")?config.WEB_APP_URL.slice(0,-1):config.WEB_APP_URL;return base+path+"?token="+encodeURIComponent(token);}
 function generic(){return {message:"If the request can be completed, instructions will be sent to the supplied email address."};}
 async function createAuthToken(client:any,userId:string,purpose:string,metadata:object={},hours=24){
  const token=createToken();
