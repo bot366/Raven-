@@ -7,11 +7,11 @@
 - Email verification with single-use hashed tokens.
 - Argon2id account password hashing and password policy.
 - Login, logout, logout-all and opaque server-side sessions.
-- Secure, HttpOnly, SameSite cookies; exact-origin checks for unsafe requests; credentialed CORS.
+- Opaque server-side sessions; Secure and HttpOnly cookies; SameSite=Lax locally and SameSite=None+Secure in production for cross-origin frontend/API deployments; exact-origin checks for unsafe requests; credentialed CORS.
 - Password reset for account authentication only; it does not recover or modify E2EE keys.
 - First Super Administrator bootstrap, restricted to the configured email and environment secret, with password chosen through a one-time emailed setup link.
 - Super Administrator invitation endpoint and audit record.
-- Global and route-specific rate limits.
+- Global and route-specific rate limits (currently in-memory per API process; multi-instance production deployments need a shared rate-limit store or edge-level enforcement).
 - Minimal account UI and CI workflow.
 
 ## Explicitly outside Stage 1a
@@ -32,10 +32,10 @@ Real email delivery requires RESEND_API_KEY and a verified sender domain configu
 Set RAVEN_ADMIN_EMAIL to the intended administrator mailbox and RAVEN_ADMIN_BOOTSTRAP_SECRET to a high-entropy random secret in the API environment. Never commit either value. Call POST /api/v1/admin/bootstrap with the secret in the JSON body. The service emails a one-time setup link; the administrator chooses their own password in the browser. Bootstrap can issue a replacement link if delivery fails.
 
 ## Acceptance checks still required before Stage 1a can close
-- Install dependencies and run the TypeScript build and unit tests in a real Node 22 environment.
+- CI currently runs a dependency audit with no high-severity findings, the TypeScript frontend/backend builds, a PostgreSQL 16 migration, and five passing tests including the end-to-end authentication flow.
 - Apply migration to disposable PostgreSQL and inspect resulting schema.
 - Exercise bootstrap, invitation, registration, email verification, login, session expiry, logout-all, password reset, origin rejection and rate limits.
-- Verify email delivery using provider test inbox; later test real delivery after sender-domain verification.
+- Verify real email delivery using the provider test inbox; CI uses development email previews and does not prove external delivery. Later test real delivery after sender-domain verification.
 - Run dependency/security audits and inspect behavior behind the selected reverse proxy.
-- Review token-consumption races, concurrent bootstrap and invitation retries.
+- Review token-consumption races, concurrent bootstrap and invitation retries. The bootstrap flow can reissue a fresh setup link after email delivery failure.
 - Do not deploy, run production migrations or merge to main without explicit approval.
