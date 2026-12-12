@@ -7,7 +7,7 @@ import { z } from "zod";
 import { pool, transaction } from "./db.js";
 import { config, isProduction } from "./config.js";
 import { createToken, hashToken, hashPassword, verifyPassword, validatePassword, constantTimeEqual } from "./security.js";
-import { sendMail, verificationEmail, inviteEmail, resetEmail } from "./mailer.js";
+import { sendMail, verificationEmail, inviteEmail, resetEmail, adminSetupEmail } from "./mailer.js";
 
 const dummyPasswordHash=hashPassword("RavenDummyPassword123");
 
@@ -110,7 +110,10 @@ export function buildServer(){
   if(parsed.success){
    const user=await pool.query("SELECT id,email_verified_at FROM users WHERE email=$1 AND status='active'",[parsed.data.email]);
    if(user.rowCount&&!user.rows[0].email_verified_at){
-    const token=await createAuthToken(pool,user.rows[0].id,"email_verification",{},24);
+    const token=await transaction(async client=>{
+     await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE user_id=$1 AND purpose='email_verification' AND consumed_at IS NULL",[user.rows[0].id]);
+     return createAuthToken(client,user.rows[0].id,"email_verification",{},24);
+    });
     await sendMail(parsed.data.email,"Verify your Raven Works email",verificationEmail(makeLink("/verify-email",token))).catch(error=>request.log.error({error},"Verification resend failed"));
    }
   }
@@ -149,7 +152,10 @@ export function buildServer(){
   if(parsed.success){
    const user=await pool.query("SELECT id FROM users WHERE email=$1 AND status='active' AND email_verified_at IS NOT NULL",[parsed.data.email]);
    if(user.rowCount){
-    const token=await createAuthToken(pool,user.rows[0].id,"password_reset",{},1);
+    const token=await transaction(async client=>{
+     await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE user_id=$1 AND purpose='password_reset' AND consumed_at IS NULL",[user.rows[0].id]);
+     return createAuthToken(client,user.rows[0].id,"password_reset",{},1);
+    });
     await sendMail(parsed.data.email,"Reset your Raven Works password",resetEmail(makeLink("/reset-password",token))).catch(error=>request.log.error({error},"Password reset email failed"));
    }
   }
@@ -184,7 +190,7 @@ export function buildServer(){
     await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE user_id=$1 AND purpose='admin_bootstrap' AND consumed_at IS NULL",[existing.rows[0].id]);
     return createAuthToken(client,existing.rows[0].id,"admin_bootstrap",{},1);
    });
-   try{await sendMail(config.RAVEN_ADMIN_EMAIL,"Set up your Raven Works administrator account",'<p>Complete your initial administrator setup.</p><p><a href="'+makeLink("/admin/setup",retryToken)+'">Set administrator password</a></p><p>This link expires in one hour.</p>');}
+   try{await sendMail(config.RAVEN_ADMIN_EMAIL,"Set up your Raven Works administrator account",adminSetupEmail(makeLink("/admin/setup",retryToken)));}
    catch(error){request.log.error({error},"Administrator setup email resend failed");return reply.code(503).send({error:"email_unavailable",message:"Setup email could not be sent. Retry bootstrap shortly."});}
    return reply.code(202).send({message:"Setup instructions were sent to the configured administrator email."});
   }
@@ -199,7 +205,7 @@ export function buildServer(){
     return createAuthToken(client,user.rows[0].id,"admin_bootstrap",{},1);
    });
   }catch(error){request.log.error({error},"Admin bootstrap could not start");return reply.code(409).send({error:"bootstrap_unavailable",message:"Bootstrap could not be completed. Check server configuration."});}
-  try{await sendMail(config.RAVEN_ADMIN_EMAIL,"Set up your Raven Works administrator account",'<p>Complete your initial administrator setup.</p><p><a href="'+makeLink("/admin/setup",token)+'">Set administrator password</a></p><p>This link expires in one hour.</p>');}
+  try{await sendMail(config.RAVEN_ADMIN_EMAIL,"Set up your Raven Works administrator account",adminSetupEmail(makeLink("/admin/setup",token)));}
   catch(error){request.log.error({error},"Administrator setup email failed; retry bootstrap to issue a fresh link.");return reply.code(503).send({error:"email_unavailable",message:"Setup email could not be sent. Retry bootstrap shortly."});}
   return reply.code(202).send({message:"Setup instructions were sent to the configured administrator email."});
  });
