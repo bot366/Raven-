@@ -396,6 +396,40 @@ export function buildServer() {
     }
   });
 
+
+  app.post("/api/v1/keys/wrappers/password", {
+    preHandler: authenticate,
+    config: { rateLimit: { max: 5, timeWindow: "1 hour" } }
+  }, async (request, reply) => {
+    const parsed = z.object({ passwordWrapper: wrapperSchema }).safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_wrapper", message: "The new password wrapper is invalid." });
+    const wrapper = parsed.data.passwordWrapper;
+    const salt = encodedBytes(wrapper.salt);
+    const nonce = encodedBytes(wrapper.nonce);
+    const ciphertext = encodedBytes(wrapper.ciphertext);
+    const kdf = wrapper.kdfParameters;
+    if (wrapper.formatVersion !== 1 || wrapper.kdfAlgorithm !== "Argon2id" ||
+        salt.length !== 16 || nonce.length !== 12 || ciphertext.length < 32 ||
+        kdf.memorySize !== 65536 || kdf.iterations !== 3 ||
+        kdf.parallelism !== 1 || kdf.hashLength !== 32) {
+      return reply.code(400).send({ error: "invalid_wrapper_profile", message: "The password wrapper uses an unsupported format or KDF profile." });
+    }
+    const updated = await transaction(async client => {
+      const key = await client.query(
+        "SELECT id FROM user_keys WHERE user_id=$1 AND retired_at IS NULL FOR UPDATE",
+        [request.authUser!.id]
+      );
+      if (!key.rowCount) return false;
+      const result = await client.query(
+        "UPDATE user_key_wrappers SET format_version=1,kdf_algorithm='Argon2id',kdf_parameters=$2,salt=$3,nonce=$4,ciphertext=$5,created_at=now() WHERE user_key_id=$1 AND wrapper_type='password'",
+        [key.rows[0].id, JSON.stringify(kdf), salt, nonce, ciphertext]
+      );
+      return !!result.rowCount;
+    });
+    if (!updated) return reply.code(404).send({ error: "encryption_identity_not_found", message: "No active encryption identity was found." });
+    return { updated: true };
+  });
+
   app.post("/api/v1/auth/logout", { preHandler: authenticate }, async (request, reply) => {
     await pool.query("UPDATE sessions SET revoked_at=now() WHERE id=$1", [request.sessionId]);
     clearCookie(reply, COOKIE);
