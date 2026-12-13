@@ -1,92 +1,94 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-test("Stage 1a end-to-end authentication flow", {skip:process.env.RUN_DB_TESTS!=="true"}, async()=>{
- const {buildServer}=await import("../src/server.js");
- const {pool}=await import("../src/db.js");
- const {config}=await import("../src/config.js");
- const app=buildServer();
- const previews:any[]=[];
- const originalInfo=console.info;
- console.info=(...args:any[])=>{if(args[0]==="[mail:development-preview]")previews.push(args[1]);};
- const headers={origin:config.APP_ORIGIN};
- const call=async(method:string,url:string,payload?:unknown,cookie?:string)=>{
-  return app.inject({method:method as any,url,headers:{...headers,...(cookie?{cookie}:{})},payload});
- };
- const takeToken=()=>{
-  const item=previews.at(-1);
-  assert.ok(item?.html,"Expected development email preview.");
-  const href=String(item.html).match(/href="([^"]+)"/)?.[1];
-  assert.ok(href,"Expected action link in email preview.");
-  const token=new URL(href).searchParams.get("token");
-  assert.ok(token,"Expected one-time token in action link.");
-  return token;
- };
- try{
-  await app.ready();
-  await pool.query("TRUNCATE admin_audit_logs,auth_tokens,sessions,users RESTART IDENTITY CASCADE");
-  const bootstrap=await call("POST","/api/v1/admin/bootstrap",{secret:process.env.RAVEN_ADMIN_BOOTSTRAP_SECRET});
-  assert.equal(bootstrap.statusCode,202);
-  const supersededAdminSetupToken=takeToken();
-  const bootstrapRetry=await call("POST","/api/v1/admin/bootstrap",{secret:process.env.RAVEN_ADMIN_BOOTSTRAP_SECRET});
-  assert.equal(bootstrapRetry.statusCode,202);
-  const adminSetupToken=takeToken();
-  const oldAdminSetup=await call("POST","/api/v1/admin/bootstrap/complete",{token:supersededAdminSetupToken,password:"RavenOldAdminPass123"});
-  assert.equal(oldAdminSetup.statusCode,400);
-  const setup=await call("POST","/api/v1/admin/bootstrap/complete",{token:adminSetupToken,password:"RavenAdminPass123"});
-  assert.equal(setup.statusCode,200);
-  const adminLogin=await call("POST","/api/v1/auth/login",{email:process.env.RAVEN_ADMIN_EMAIL,password:"RavenAdminPass123"});
-  assert.equal(adminLogin.statusCode,200);
-  const adminCookie=String(adminLogin.headers["set-cookie"]).split(";")[0];
-  const invite=await call("POST","/api/v1/admin/invites",{email:"tester@example.com"},adminCookie);
-  assert.equal(invite.statusCode,201);
-  const inviteToken=takeToken();
-  const mismatchedInvite=await call("POST","/api/v1/auth/register",{inviteToken,email:"other@example.com",password:"RavenUserPass123"});
-  assert.equal(mismatchedInvite.statusCode,400);
-  const registration=await call("POST","/api/v1/auth/register",{inviteToken,email:"tester@example.com",password:"RavenUserPass123"});
-  assert.equal(registration.statusCode,201);
-  const originalVerificationToken=takeToken();
-  const resend=await call("POST","/api/v1/auth/resend-verification",{email:"tester@example.com"});
-  assert.equal(resend.statusCode,200);
-  const verificationToken=takeToken();
-  const supersededVerification=await call("POST","/api/v1/auth/verify-email",{token:originalVerificationToken});
-  assert.equal(supersededVerification.statusCode,400);
-  const verified=await call("POST","/api/v1/auth/verify-email",{token:verificationToken});
-  assert.equal(verified.statusCode,200);
-  const reusedVerification=await call("POST","/api/v1/auth/verify-email",{token:verificationToken});
-  assert.equal(reusedVerification.statusCode,400);
-  const reusedInvite=await call("POST","/api/v1/auth/register",{inviteToken,email:"tester2@example.com",password:"RavenUserPass123"});
-  assert.equal(reusedInvite.statusCode,400);
-  const login=await call("POST","/api/v1/auth/login",{email:"tester@example.com",password:"RavenUserPass123"});
-  assert.equal(login.statusCode,200);
-  const userCookie=String(login.headers["set-cookie"]).split(";")[0];
-  const me=await call("GET","/api/v1/auth/me",undefined,userCookie);
-  assert.equal(me.statusCode,200);
-  assert.equal(me.json().user.email,"tester@example.com");
-  const forgot=await call("POST","/api/v1/auth/forgot-password",{email:"tester@example.com"});
-  assert.equal(forgot.statusCode,200);
-  const supersededResetToken=takeToken();
-  const forgotAgain=await call("POST","/api/v1/auth/forgot-password",{email:"tester@example.com"});
-  assert.equal(forgotAgain.statusCode,200);
-  const resetToken=takeToken();
-  const oldReset=await call("POST","/api/v1/auth/reset-password",{token:supersededResetToken,password:"RavenOtherPass789"});
-  assert.equal(oldReset.statusCode,400);
-  const reset=await call("POST","/api/v1/auth/reset-password",{token:resetToken,password:"RavenNewPass456"});
-  assert.equal(reset.statusCode,200);
-  const oldLogin=await call("POST","/api/v1/auth/login",{email:"tester@example.com",password:"RavenUserPass123"});
-  assert.equal(oldLogin.statusCode,401);
-  const newLogin=await call("POST","/api/v1/auth/login",{email:"tester@example.com",password:"RavenNewPass456"});
-  assert.equal(newLogin.statusCode,200);
-  const newCookie=String(newLogin.headers["set-cookie"]).split(";")[0];
-  const logoutAll=await call("POST","/api/v1/auth/logout-all",{},newCookie);
-  assert.equal(logoutAll.statusCode,200);
-  const afterLogout=await call("GET","/api/v1/auth/me",undefined,newCookie);
-  assert.equal(afterLogout.statusCode,401);
-  const badOrigin=await app.inject({method:"POST",url:"/api/v1/auth/login",headers:{origin:"https://attacker.example"},payload:{email:"tester@example.com",password:"RavenNewPass456"}});
-  assert.equal(badOrigin.statusCode,403);
- }finally{
-  console.info=originalInfo;
-  await app.close();
-  await pool.end();
- }
+process.env.NODE_ENV ||= "test";
+process.env.DATABASE_URL ||= "postgresql://postgres:postgres@localhost:5432/raven_test";
+process.env.APP_ORIGIN ||= "http://localhost:5173";
+process.env.WEB_APP_URL ||= "http://localhost:5173";
+process.env.GOOGLE_CLIENT_ID ||= "raven-ci-client.apps.googleusercontent.com";
+process.env.GOOGLE_CLIENT_SECRET ||= "raven-ci-client-secret";
+
+test("Google OAuth begins with state, nonce and PKCE; username onboarding is independent of Google availability", { skip: process.env.RUN_DB_TESTS !== "true" }, async () => {
+  const { buildServer } = await import("../src/server.js");
+  const { pool } = await import("../src/db.js");
+  const { config } = await import("../src/config.js");
+  const { createToken, hashToken } = await import("../src/security.js");
+  const app = buildServer();
+
+  try {
+    await app.ready();
+    await pool.query("TRUNCATE admin_audit_logs,auth_tokens,sessions,users RESTART IDENTITY CASCADE");
+
+    const oauthStart = await app.inject({ method: "GET", url: "/api/v1/auth/google" });
+    assert.equal(oauthStart.statusCode, 302);
+    assert.match(String(oauthStart.headers.location), /^https:\/\/accounts\.google\.com\//);
+    assert.match(String(oauthStart.headers.location), /code_challenge_method=S256/);
+    const oauthCookies = String(oauthStart.headers["set-cookie"]);
+    assert.match(oauthCookies, /raven_oauth_state=/);
+    assert.match(oauthCookies, /raven_oauth_nonce=/);
+    assert.match(oauthCookies, /raven_oauth_verifier=/);
+
+    const plan = await pool.query("SELECT id FROM plans WHERE slug='free' AND is_active=true");
+    assert.equal(plan.rowCount, 1);
+    const inserted = await pool.query(
+      "INSERT INTO users(id,email,google_sub,password_hash,role,plan_id,status,email_verified_at) VALUES(gen_random_uuid(),'session-test@example.com','google-sub-session-test',NULL,'user',$1,'active',now()) RETURNING id",
+      [plan.rows[0].id]
+    );
+    const userId = inserted.rows[0].id;
+    const rawSession = createToken();
+    await pool.query(
+      "INSERT INTO sessions(id,user_id,token_hash,expires_at,last_seen_at) VALUES(gen_random_uuid(),$1,$2,now()+interval '7 days',now())",
+      [userId, hashToken(rawSession)]
+    );
+    const cookie = "raven_session=" + rawSession;
+    const headers = { origin: config.APP_ORIGIN, cookie };
+
+    const meBeforeUsername = await app.inject({ method: "GET", url: "/api/v1/auth/me", headers });
+    assert.equal(meBeforeUsername.statusCode, 200);
+    assert.equal(meBeforeUsername.json().user.onboardingCompleted, false);
+
+    const chosen = await app.inject({
+      method: "POST",
+      url: "/api/v1/profile/username",
+      headers,
+      payload: { username: "Raven_User1" }
+    });
+    assert.equal(chosen.statusCode, 200);
+    assert.equal(chosen.json().username, "raven_user1");
+
+    const duplicateChange = await app.inject({
+      method: "POST",
+      url: "/api/v1/profile/username",
+      headers,
+      payload: { username: "another_name" }
+    });
+    assert.equal(duplicateChange.statusCode, 409);
+
+    // The active Raven session is not coupled to a live Google session/token.
+    await pool.query("UPDATE users SET google_sub=NULL WHERE id=$1", [userId]);
+    const meAfterGoogleAccessLoss = await app.inject({ method: "GET", url: "/api/v1/auth/me", headers });
+    assert.equal(meAfterGoogleAccessLoss.statusCode, 200);
+    assert.equal(meAfterGoogleAccessLoss.json().user.username, "raven_user1");
+
+    const logoutAll = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/logout-all",
+      headers,
+      payload: {}
+    });
+    assert.equal(logoutAll.statusCode, 200);
+    const afterLogout = await app.inject({ method: "GET", url: "/api/v1/auth/me", headers });
+    assert.equal(afterLogout.statusCode, 401);
+
+    const badOrigin = await app.inject({
+      method: "POST",
+      url: "/api/v1/profile/username",
+      headers: { origin: "https://attacker.example" },
+      payload: { username: "bad_origin_user" }
+    });
+    assert.equal(badOrigin.statusCode, 403);
+  } finally {
+    await app.close();
+    await pool.end();
+  }
 });
