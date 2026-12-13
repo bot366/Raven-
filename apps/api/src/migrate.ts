@@ -19,22 +19,32 @@ const pool=new pg.Pool({
 });
 const client=await pool.connect();
 try{
-  await client.query("SELECT pg_advisory_lock(hashtext('raven_schema_migrations'))");
   await client.query(`CREATE TABLE IF NOT EXISTS raven_schema_migrations(
     version text PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()
   )`);
   for(const file of migrations){
-    const exists=await client.query("SELECT 1 FROM raven_schema_migrations WHERE version=$1",[file]);
-    if(exists.rowCount)continue;
-    const sql=await readFile(path.resolve(migrationDirectory,file),"utf8");
-    console.log("Applying Raven migration:",file);
-    await client.query(sql);
-    await client.query("INSERT INTO raven_schema_migrations(version) VALUES($1)",[file]);
+    await client.query("BEGIN");
+    try{
+      // Transaction-scoped advisory lock works with Neon pooled connections.
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('raven_schema_migrations'))");
+      const exists=await client.query("SELECT 1 FROM raven_schema_migrations WHERE version=$1",[file]);
+      if(exists.rowCount){
+        await client.query("COMMIT");
+        continue;
+      }
+      const sql=await readFile(path.resolve(migrationDirectory,file),"utf8");
+      console.log("Applying Raven migration:",file);
+      await client.query(sql);
+      await client.query("INSERT INTO raven_schema_migrations(version) VALUES($1)",[file]);
+      await client.query("COMMIT");
+    }catch(error){
+      await client.query("ROLLBACK");
+      throw error;
+    }
   }
   console.log("Raven database migrations are up to date.");
 }finally{
-  try{await client.query("SELECT pg_advisory_unlock(hashtext('raven_schema_migrations'))");}catch{}
   client.release();
   await pool.end();
 }
