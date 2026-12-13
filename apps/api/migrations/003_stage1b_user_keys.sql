@@ -1,4 +1,3 @@
-BEGIN;
 
 CREATE TABLE IF NOT EXISTS user_keys (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -34,4 +33,3 @@ CREATE TABLE IF NOT EXISTS user_key_wrappers (
 
 CREATE INDEX IF NOT EXISTS user_key_wrappers_key_idx ON user_key_wrappers(user_key_id);
 
-COMMIT;
