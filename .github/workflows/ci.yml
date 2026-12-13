@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, raven-v1-stage1a-auth, raven-v1-google-registration, raven-v1-stage1b-encryption]
+    branches: [main, raven-v1-stage1a-auth, raven-v1-google-registration, raven-v1-stage1b-encryption, raven-v1-stages2-4-build]
   pull_request:
 jobs:
   verify:
