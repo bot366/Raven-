@@ -412,6 +412,14 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     return {notifications:q.rows};
   });
 
+  app.post("/api/v1/notifications/:notificationId/read",auth,async(request,reply)=>{
+    const id=z.string().uuid().safeParse((request.params as any).notificationId);
+    if(!id.success)return reply.code(400).send({error:"invalid_notification",message:"Invalid notification identifier."});
+    const result=await pool.query("UPDATE notifications SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND user_id=$2 RETURNING id",[id.data,options.getUserId(request)]);
+    if(!result.rowCount)return reply.code(404).send({error:"notification_not_found",message:"Notification not found."});
+    return {read:true};
+  });
+
   app.get("/api/v1/storage/usage",auth,async request=>{
     const owner=options.getUserId(request);
     await pool.query("INSERT INTO usage_accounts(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING",[owner]);
