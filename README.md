@@ -29,7 +29,7 @@ Raven Works is a web application for secure, resumable large-file transfers over
 - Frontend: React + TypeScript
 - Backend: Node.js + Fastify
 - Database: PostgreSQL
-- Object storage: Cloudflare R2 Standard
+- Object storage: local persistent disk for testing; Cloudflare R2 for scalable deployment
 - Sessions: secure server-managed cookies
 - Live status: WebSockets, with REST/database state authoritative
 
@@ -39,13 +39,12 @@ Requirements: Node.js 22+, npm 10+ and PostgreSQL 14+.
 
 1. Copy `.env.example` to `.env` and configure the database and Google OAuth values.
 2. Run `npm install`.
-3. Apply `apps/api/migrations/001_stage1a.sql` and then `apps/api/migrations/002_google_registration.sql` to a disposable local database.
-4. Apply migrations 001–004 to a disposable local database.\n5. Run `npm run dev` for the API.
+3. Apply migrations 001, 002, 003 and 004 in order to a disposable local database.
+4. Run `npm run dev` for the API.
 5. Run `npm run dev:web` for the web application.
-6. Configure `VITE_API_BASE_URL` to point to the API origin.
+6. Configure `VITE_API_BASE_URL=http://localhost:4000` for local Vite development.
 
-See [Stage 2–4 implementation notes](docs/STAGE_2_4_IMPLEMENTATION.md), [transfer crypto protocol](docs/TRANSFER_CRYPTO_PROTOCOL_V1.md), and [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) and [Stage 1a implementation notes](docs/STAGE_1A_IMPLEMENTATION.md).
-
+For the Render + Neon test deployment, follow [docs/RENDER_NEON_DEPLOYMENT.md](docs/RENDER_NEON_DEPLOYMENT.md).
 ## Documentation
 
 Start with [docs/DESIGN.md](docs/DESIGN.md), then review the [database](docs/DATABASE.md), [encryption](docs/ENCRYPTION.md), [chunk protocol](docs/CHUNK_PROTOCOL.md), [cleanup policy](docs/EXPIRATION_AND_CLEANUP.md), [API specification](docs/API_SPECIFICATION.md), and [implementation roadmap](docs/IMPLEMENTATION_ROADMAP.md).
