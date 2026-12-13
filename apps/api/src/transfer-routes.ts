@@ -13,7 +13,7 @@ const MAX_FILE=500*1024*1024;
 const createSchema=z.object({
   fileName:z.string().trim().min(1).max(255).refine(v=>!/[\\/\\0]/.test(v)),
   sizeBytes:z.number().int().positive().max(MAX_FILE),
-  contentType:z.string().regex(/^[a-z0-9!#contentType:z.string().max(127).default("application/octet-stream")^_.+-]+\/[a-z0-9!#contentType:z.string().max(127).default("application/octet-stream")^_.+-]+$/i).max(127).default("application/octet-stream")
+  contentType:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.+\\-]*\\/[A-Za-z0-9][A-Za-z0-9.+\\-]*$/).max(127).default("application/octet-stream")
 });
 const completeSchema=z.object({
   attemptId:z.string().uuid(),
