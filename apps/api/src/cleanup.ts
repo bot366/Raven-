@@ -86,11 +86,15 @@ export async function runStorageReconciliation(){
   let orphaned=0;
   let missing=0;
   try{
-    const expectedResult=await pool.query(`SELECT object_key FROM chunk_upload_attempts
-      WHERE state IN ('issued','uploaded','verifying') AND upload_expires_at>now()
-      UNION SELECT accepted_object_key AS object_key FROM transfer_chunks
-      WHERE state='verified' AND accepted_object_key IS NOT NULL`);
-    const expected=new Set<string>(expectedResult.rows.map(row=>String(row.object_key)));
+    const [attemptResult,acceptedResult]=await Promise.all([
+      pool.query("SELECT object_key FROM chunk_upload_attempts WHERE state IN ('issued','uploaded','verifying') AND upload_expires_at>now()"),
+      pool.query("SELECT accepted_object_key AS object_key FROM transfer_chunks WHERE state='verified' AND accepted_object_key IS NOT NULL")
+    ]);
+    const expected=new Set<string>([
+      ...attemptResult.rows.map(row=>String(row.object_key)),
+      ...acceptedResult.rows.map(row=>String(row.object_key))
+    ]);
+    const expectedAccepted=new Set<string>(acceptedResult.rows.map(row=>String(row.object_key)));
     const found=new Set<string>();
     let token:string|undefined;
     do{
@@ -109,7 +113,7 @@ export async function runStorageReconciliation(){
       }
       token=page.IsTruncated?(page as {NextContinuationToken?:string}).NextContinuationToken||undefined:undefined;
     }while(token);
-    for(const key of expected)if(!found.has(key))missing++;
+    for(const key of expectedAccepted)if(!found.has(key))missing++;
     await pool.query(
       "UPDATE reconciliation_runs SET completed_at=now(),status='completed',scanned_objects=$2,discrepancy_count=$3,summary=$4 WHERE id=$1",
       [runId,scanned,orphaned+missing,JSON.stringify({orphanedObjectsQueued:orphaned,missingExpectedObjects:missing})]
