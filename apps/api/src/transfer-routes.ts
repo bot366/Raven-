@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pool, transaction } from "./db.js";
-import { assertStorageConfigured, createUploadUrl, verifyAndPromote } from "./storage.js";
+import { assertStorageConfigured, createUploadUrl, createDownloadUrl, verifyAndPromote } from "./storage.js";
 
 type Options = {
   authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -134,6 +134,20 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     if(!t.rowCount)return reply.code(404).send({error:"not_found",message:"Transfer not found."});
     const c=await pool.query("SELECT chunk_index,plaintext_size_bytes,ciphertext_size_bytes,ciphertext_sha256,nonce,state,verified_at FROM transfer_chunks WHERE transfer_id=$1 ORDER BY chunk_index",[id.data]);
     return {transferId:id.data,state:t.rows[0].state,chunkCount:t.rows[0].chunk_count,chunks:c.rows};
+  });
+
+
+  app.post("/api/v1/transfers/:transferId/chunks/:index/download",auth,async(request,reply)=>{
+    const p=request.params as any,id=z.string().uuid().safeParse(p.transferId),index=z.coerce.number().int().min(0).safeParse(p.index);
+    if(!id.success||!index.success)return reply.code(400).send({error:"invalid_chunk",message:"Invalid transfer or chunk identifier."});
+    try{assertStorageConfigured();}catch{return reply.code(503).send({error:"storage_not_configured",message:"Raven storage is not configured yet."});}
+    const recipient=await pool.query(
+      "SELECT c.accepted_object_key,t.state,t.expires_at FROM recipients r JOIN transfers t ON t.id=r.transfer_id JOIN transfer_chunks c ON c.transfer_id=t.id WHERE t.id=$1 AND c.chunk_index=$2 AND r.user_id=$3 AND r.recipient_type='registered' AND r.revoked_at IS NULL AND c.state='verified' AND t.state IN ('uploading','ready') AND (t.expires_at IS NULL OR t.expires_at>now()) AND (r.expires_at IS NULL OR r.expires_at>now())",
+      [id.data,index.data,options.getUserId(request)]
+    );
+    if(!recipient.rowCount)return reply.code(404).send({error:"chunk_unavailable",message:"This verified chunk is not available to this recipient."});
+    const downloadUrl=await createDownloadUrl(recipient.rows[0].accepted_object_key,300);
+    return {downloadUrl,expiresInSeconds:300};
   });
 
   app.get("/api/v1/storage/usage",auth,async request=>{
