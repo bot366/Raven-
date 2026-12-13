@@ -32,6 +32,8 @@ Raven issues its own opaque server-managed session cookie. Existing Raven sessio
 - GET /keys/me
 - GET /keys/users/{userId}
 - POST/GET /keys/wrappers
+- GET /keys/wrappers/password/challenge — returns a short-lived, one-time challenge.
+- POST /keys/wrappers/password — replaces the password wrapper only after an Ed25519 proof from the active unlocked identity.
 - POST/GET /keys/trusted
 - DELETE /keys/trusted/{userId}
 - POST /keys/rotation
