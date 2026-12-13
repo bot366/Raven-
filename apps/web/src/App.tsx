@@ -1,6 +1,7 @@
 import EncryptionSetup from "./EncryptionSetup";
 import TransferDashboard from "./TransferDashboard";
 import AdminDashboard from "./AdminDashboard";
+import GuestDownload from "./GuestDownload";
 import type { PrivateBundle } from "./crypto";
 import { useCallback, useEffect, useState } from "react";
 
@@ -85,6 +86,8 @@ export default function App() {
       setNotice("You have signed out.");
     }
   }
+
+  if (location.pathname === "/guest") return <GuestDownload />;
 
   if (busy) {
     return <main className="shell"><header><div className="mark">R</div><div><strong>RAVEN WORKS</strong><span>Secure file transfer</span></div></header><section className="panel"><p className="muted">Checking your Raven session…</p></section></main>;
