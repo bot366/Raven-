@@ -169,3 +169,10 @@ export function verifyPrivateBundle(bundle: PrivateBundle, xPublicBase64: string
     throw new Error("The encrypted private keys do not match this Raven public identity.");
   }
 }
+
+export async function createPasswordWrapper(bundle: PrivateBundle, password: string): Promise<KeyWrapper> {
+  if (password.length < 12) throw new Error("Use an encryption password with at least 12 characters.");
+  const salt = randomBytes(16);
+  const key = await passwordKey(password, salt);
+  return encryptBundle(bundle, key, "password", salt, "Argon2id", ARGON2);
+}
