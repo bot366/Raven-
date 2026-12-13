@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: raven-works
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: npm run start --workspace @raven/api
+    healthCheckPath: /health
+    disk:
+      name: raven-objects
+      mountPath: /var/data/raven
+      sizeGB: 10
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+      - key: APP_ORIGIN
+        sync: false
+      - key: WEB_APP_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+      - key: RAVEN_ADMIN_EMAIL
+        sync: false
+      - key: STORAGE_DRIVER
+        value: local
+      - key: LOCAL_STORAGE_DIR
+        value: /var/data/raven/objects
