@@ -186,7 +186,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     if(!id.success||!index.success)return reply.code(400).send({error:"invalid_chunk",message:"Invalid transfer or chunk identifier."});
     try{assertStorageConfigured();}catch{return reply.code(503).send({error:"storage_not_configured",message:"Raven storage is not configured yet."});}
     const recipient=await pool.query(
-      "SELECT c.accepted_object_key,t.state,t.expires_at FROM recipients r JOIN transfers t ON t.id=r.transfer_id JOIN transfer_chunks c ON c.transfer_id=t.id WHERE t.id=$1 AND c.chunk_index=$2 AND r.user_id=$3 AND r.recipient_type='registered' AND r.revoked_at IS NULL AND c.state='verified' AND t.state IN ('uploading','ready') AND (t.expires_at IS NULL OR t.expires_at>now()) AND (r.expires_at IS NULL OR r.expires_at>now())",
+      "SELECT c.accepted_object_key,t.state,t.expires_at FROM transfers t JOIN transfer_chunks c ON c.transfer_id=t.id LEFT JOIN recipients r ON r.transfer_id=t.id AND r.user_id=$3 AND r.recipient_type='registered' AND r.revoked_at IS NULL WHERE t.id=$1 AND c.chunk_index=$2 AND (t.owner_user_id=$3 OR r.id IS NOT NULL) AND c.state='verified' AND t.state IN ('uploading','ready') AND (t.expires_at IS NULL OR t.expires_at>now()) AND (r.expires_at IS NULL OR r.expires_at>now())",
       [id.data,index.data,options.getUserId(request)]
     );
     if(!recipient.rowCount)return reply.code(404).send({error:"chunk_unavailable",message:"This verified chunk is not available to this recipient."});
@@ -211,6 +211,105 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     reply.header("X-Raven-SHA256",q.rows[0].ciphertext_sha256.trim());
     reply.header("X-Raven-Nonce",q.rows[0].nonce);
     return reply.send(bytes);
+  });
+
+
+  const envelopeSchema=z.object({
+    protocolVersion:z.literal(1),transferId:z.string().uuid(),recipientKeyVersion:z.number().int().positive(),
+    ephemeralPublicKey:z.string().min(40).max(60),salt:z.string().min(40).max(60),
+    nonce:z.string().min(16).max(24),ciphertext:z.string().min(40).max(80),
+    senderSigningPublicKey:z.string().min(40).max(60),signature:z.string().min(80).max(100)
+  });
+
+  app.get("/api/v1/users/lookup",auth,async(request,reply)=>{
+    const username=z.string().trim().toLowerCase().min(3).max(24).safeParse((request.query as any)?.username);
+    if(!username.success)return reply.code(400).send({error:"invalid_username",message:"Enter a valid Raven username."});
+    const q=await pool.query(
+      "SELECT u.id,u.username,k.key_version,k.key_agreement_public_key,k.signing_public_key,k.fingerprint FROM users u JOIN user_keys k ON k.user_id=u.id AND k.retired_at IS NULL WHERE u.username=$1 AND u.status='active' LIMIT 1",
+      [username.data]
+    );
+    if(!q.rowCount)return reply.code(404).send({error:"recipient_not_found",message:"No active Raven account with an encryption identity was found."});
+    const row=q.rows[0];
+    return {userId:row.id,username:row.username,keyVersion:row.key_version,keyAgreementPublicKey:Buffer.from(row.key_agreement_public_key).toString("base64"),signingPublicKey:Buffer.from(row.signing_public_key).toString("base64"),fingerprint:row.fingerprint};
+  });
+
+  app.post("/api/v1/transfers/:transferId/recipient",auth,async(request,reply)=>{
+    const transferId=z.string().uuid().safeParse((request.params as any).transferId);
+    const body=z.object({username:z.string().trim().toLowerCase().min(3).max(24),envelope:envelopeSchema}).safeParse(request.body);
+    if(!transferId.success||!body.success)return reply.code(400).send({error:"invalid_recipient",message:"Recipient details or encrypted key envelope are invalid."});
+    if(body.data.envelope.transferId!==transferId.data)return reply.code(400).send({error:"envelope_transfer_mismatch",message:"The key envelope belongs to a different transfer."});
+    const senderId=options.getUserId(request);
+    const transfer=await pool.query("SELECT id,state,recipient_count FROM transfers WHERE id=$1 AND owner_user_id=$2",[transferId.data,senderId]);
+    if(!transfer.rowCount)return reply.code(404).send({error:"transfer_not_found",message:"Transfer not found."});
+    if(!["uploading","ready"].includes(transfer.rows[0].state)||Number(transfer.rows[0].recipient_count)>0)return reply.code(409).send({error:"recipient_locked",message:"This transfer already has a recipient or is no longer available."});
+    const [recipient,sender]=await Promise.all([
+      pool.query("SELECT u.id,k.key_version FROM users u JOIN user_keys k ON k.user_id=u.id AND k.retired_at IS NULL WHERE u.username=$1 AND u.status='active'",[body.data.username]),
+      pool.query("SELECT k.signing_public_key FROM user_keys k WHERE k.user_id=$1 AND k.retired_at IS NULL",[senderId])
+    ]);
+    if(!recipient.rowCount)return reply.code(404).send({error:"recipient_not_found",message:"Recipient account or encryption identity not found."});
+    if(!sender.rowCount)return reply.code(409).send({error:"sender_key_missing",message:"Set up your encryption identity first."});
+    const envelope=body.data.envelope;
+    if(Number(envelope.recipientKeyVersion)!==Number(recipient.rows[0].key_version) ||
+      envelope.senderSigningPublicKey!==Buffer.from(sender.rows[0].signing_public_key).toString("base64")) {
+      return reply.code(409).send({error:"key_changed",message:"A recipient or sender encryption key changed. Refresh the key details and try again."});
+    }
+    try {
+      const prefix=Buffer.from("302a300506032b6570032100","hex");
+      const publicKey=createPublicKey({key:Buffer.concat([prefix,Buffer.from(sender.rows[0].signing_public_key)]),format:"der",type:"spki"});
+      const payload=["RAVEN-KEY-ENVELOPE-v1",envelope.protocolVersion,envelope.transferId,envelope.recipientKeyVersion,envelope.ephemeralPublicKey,envelope.salt,envelope.nonce,envelope.ciphertext,envelope.senderSigningPublicKey].join("\n");
+      if(!verifySignature(null,Buffer.from(payload,"utf8"),publicKey,Buffer.from(envelope.signature,"base64")))return reply.code(400).send({error:"invalid_envelope_signature",message:"Raven could not verify the sender's signature."});
+      await transaction(async db=>{
+        const locked=await db.query("SELECT recipient_count FROM transfers WHERE id=$1 AND owner_user_id=$2 FOR UPDATE",[transferId.data,senderId]);
+        if(!locked.rowCount||Number(locked.rows[0].recipient_count)>0)throw new Error("RECIPIENT_ALREADY_SET");
+        const inserted=await db.query("INSERT INTO recipients(transfer_id,recipient_type,user_id) VALUES($1,'registered',$2) RETURNING id",[transferId.data,recipient.rows[0].id]);
+        await db.query("INSERT INTO key_envelopes(transfer_id,recipient_id,recipient_key_version,protocol_version,envelope,sender_signature) VALUES($1,$2,$3,1,$4,$5)",[transferId.data,inserted.rows[0].id,envelope.recipientKeyVersion,JSON.stringify(envelope),envelope.signature]);
+        await db.query("UPDATE transfers SET recipient_count=1,updated_at=now() WHERE id=$1",[transferId.data]);
+        await db.query("INSERT INTO notifications(user_id,notification_type,payload) VALUES($1,'transfer_received',$2)",[recipient.rows[0].id,JSON.stringify({transferId:transferId.data})]);
+      });
+    } catch(error) {
+      if((error as Error).message==="RECIPIENT_ALREADY_SET")return reply.code(409).send({error:"recipient_locked",message:"A recipient has already been assigned."});
+      throw error;
+    }
+    return reply.code(201).send({recipientAdded:true});
+  });
+
+  app.get("/api/v1/inbox",auth,async request=>{
+    const q=await pool.query(
+      "SELECT t.id,t.file_name,t.declared_size_bytes,t.encrypted_size_bytes,t.chunk_count,t.state,t.created_at,t.expires_at,u.username AS sender_username,u.id AS sender_user_id,k.key_version AS sender_key_version,k.fingerprint AS sender_fingerprint,ke.envelope FROM recipients r JOIN transfers t ON t.id=r.transfer_id JOIN key_envelopes ke ON ke.recipient_id=r.id JOIN users u ON u.id=t.owner_user_id JOIN user_keys k ON k.user_id=u.id AND k.signing_public_key=decode(ke.envelope->>'senderSigningPublicKey','base64') WHERE r.user_id=$1 AND r.revoked_at IS NULL ORDER BY t.created_at DESC LIMIT 100",
+      [options.getUserId(request)]
+    );
+    return {transfers:q.rows};
+  });
+
+  app.get("/api/v1/inbox/:transferId",auth,async(request,reply)=>{
+    const id=z.string().uuid().safeParse((request.params as any).transferId);
+    if(!id.success)return reply.code(400).send({error:"invalid_transfer",message:"Invalid transfer identifier."});
+    const q=await pool.query(
+      "SELECT t.id,t.file_name,t.declared_size_bytes,t.encrypted_size_bytes,t.chunk_count,t.state,t.expires_at,u.id AS sender_user_id,u.username AS sender_username,k.key_version AS sender_key_version,k.signing_public_key,k.fingerprint AS sender_fingerprint,ke.envelope,r.id AS recipient_id FROM recipients r JOIN transfers t ON t.id=r.transfer_id JOIN key_envelopes ke ON ke.recipient_id=r.id JOIN users u ON u.id=t.owner_user_id JOIN user_keys k ON k.user_id=u.id AND k.signing_public_key=decode(ke.envelope->>'senderSigningPublicKey','base64') WHERE t.id=$1 AND r.user_id=$2 AND r.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at>now())",
+      [id.data,options.getUserId(request)]
+    );
+    if(!q.rowCount)return reply.code(404).send({error:"transfer_not_found",message:"Transfer not found or expired."});
+    const row=q.rows[0];
+    const chunks=await pool.query("SELECT chunk_index,plaintext_size_bytes,ciphertext_size_bytes,ciphertext_sha256,nonce,state FROM transfer_chunks WHERE transfer_id=$1 ORDER BY chunk_index",[id.data]);
+    const trusted=await pool.query("SELECT 1 FROM trusted_keys WHERE owner_user_id=$1 AND trusted_user_id=$2 AND key_version=$3 AND fingerprint=$4 AND revoked_at IS NULL",[options.getUserId(request),row.sender_user_id,row.sender_key_version,row.sender_fingerprint]);
+    return {transfer:{id:row.id,fileName:row.file_name,declaredSizeBytes:Number(row.declared_size_bytes),encryptedSizeBytes:Number(row.encrypted_size_bytes),chunkCount:row.chunk_count,state:row.state,expiresAt:row.expires_at},sender:{userId:row.sender_user_id,username:row.sender_username,keyVersion:row.sender_key_version,signingPublicKey:Buffer.from(row.signing_public_key).toString("base64"),fingerprint:row.sender_fingerprint},envelope:row.envelope,chunks:chunks.rows,trusted:!!trusted.rowCount};
+  });
+
+  app.post("/api/v1/trusted-keys",auth,async(request,reply)=>{
+    const body=z.object({userId:z.string().uuid(),keyVersion:z.number().int().positive(),fingerprint:z.string().regex(/^[a-f0-9]{64}$/)}).safeParse(request.body);
+    if(!body.success)return reply.code(400).send({error:"invalid_trusted_key",message:"Trusted key details are invalid."});
+    const key=await pool.query("SELECT fingerprint FROM user_keys WHERE user_id=$1 AND key_version=$2",[body.data.userId,body.data.keyVersion]);
+    if(!key.rowCount||key.rows[0].fingerprint!==body.data.fingerprint)return reply.code(409).send({error:"fingerprint_mismatch",message:"The key fingerprint no longer matches."});
+    await transaction(async db=>{
+      await db.query("UPDATE trusted_keys SET revoked_at=now() WHERE owner_user_id=$1 AND trusted_user_id=$2 AND revoked_at IS NULL",[options.getUserId(request),body.data.userId]);
+      await db.query("INSERT INTO trusted_keys(owner_user_id,trusted_user_id,key_version,fingerprint) VALUES($1,$2,$3,$4)",[options.getUserId(request),body.data.userId,body.data.keyVersion,body.data.fingerprint]);
+    });
+    return reply.code(201).send({trusted:true});
+  });
+
+  app.get("/api/v1/notifications",auth,async request=>{
+    const q=await pool.query("SELECT id,notification_type,payload,read_at,created_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50",[options.getUserId(request)]);
+    return {notifications:q.rows};
   });
 
   app.get("/api/v1/storage/usage",auth,async request=>{
