@@ -4,7 +4,8 @@ import {
   unlockWithPassword,
   unlockWithRecoveryPhrase,
   verifyPrivateBundle,
-  type KeyWrapper
+  type KeyWrapper,
+  type PrivateBundle
 } from "./crypto";
 
 const API = (import.meta as any).env.VITE_API_BASE_URL || "http://localhost:4000";
@@ -46,7 +47,7 @@ export default function EncryptionSetup() {
   const [phraseConfirmation, setPhraseConfirmation] = useState("");
   const [useRecovery, setUseRecovery] = useState(false);
   const [pending, setPending] = useState<Awaited<ReturnType<typeof createEncryptionIdentity>> | null>(null);
-  const [unlocked, setUnlocked] = useState(false);
+  const [privateBundle, setPrivateBundle] = useState<PrivateBundle | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -105,7 +106,7 @@ export default function EncryptionSetup() {
         }
       };
       setRecord(next);
-      setUnlocked(true);
+      setPrivateBundle(pending.privateBundle);
       setPending(null);
       setPassword("");
       setConfirmPassword("");
@@ -129,7 +130,7 @@ export default function EncryptionSetup() {
         ? await unlockWithRecoveryPhrase(recoveryPhrase, wrapper)
         : await unlockWithPassword(password, wrapper);
       verifyPrivateBundle(bundle, record.key.keyAgreementPublicKey, record.key.signingPublicKey);
-      setUnlocked(true);
+      setPrivateBundle(bundle);
       setPassword("");
       setRecoveryPhrase("");
       setPhase("ready");
@@ -210,8 +211,8 @@ export default function EncryptionSetup() {
       </div>
       <p className="muted">Your encryption identity is active in this browser tab. Lock it when you finish. Closing or refreshing the tab will require another unlock.</p>
       {record?.key && <div className="fingerprint"><span>Key fingerprint · v{record.key.keyVersion}</span><code>{record.key.fingerprint.match(/.{1,4}/g)?.join(" ")}</code></div>}
-      <button className="secondary" onClick={() => { setUnlocked(false); setPhase("unlock"); setError(""); }}>Lock encryption</button>
-      {!unlocked && <p className="hint">Your keys are locked.</p>}
+      <button className="secondary" onClick={() => { setPrivateBundle(null); setPhase("unlock"); setError(""); }}>Lock encryption</button>
+      {!privateBundle && <p className="hint">Your keys are locked.</p>}
     </section>
   );
 }
