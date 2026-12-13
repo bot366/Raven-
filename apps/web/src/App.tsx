@@ -1,5 +1,7 @@
 import EncryptionSetup from "./EncryptionSetup";
-import { useEffect, useState } from "react";
+import TransferDashboard from "./TransferDashboard";
+import type { PrivateBundle } from "./crypto";
+import { useCallback, useEffect, useState } from "react";
 
 const API = (import.meta as any).env.VITE_API_BASE_URL ?? ((import.meta as any).env.DEV ? "http://localhost:4000" : "");
 
@@ -35,6 +37,8 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [privateBundle, setPrivateBundle] = useState<PrivateBundle | null>(null);
+  const handleEncryptionUnlock = useCallback((bundle: PrivateBundle | null) => setPrivateBundle(bundle), []);
 
   useEffect(() => {
     request("/api/v1/auth/me")
@@ -103,7 +107,8 @@ export default function App() {
               <span>Account type</span><b>{user.role === "super_admin" ? "Super Administrator" : "Standard account"}</b>
               <span>Plan</span><b>{user.planId}</b>
             </div>
-            <EncryptionSetup />
+            <EncryptionSetup onUnlocked={handleEncryptionUnlock} />
+            {privateBundle && <TransferDashboard privateBundle={privateBundle} />}
             <div className="notice">Your account session is managed by Raven. Losing access to Google will not immediately end an existing Raven session.</div>
             <button className="secondary" onClick={logout}>Sign out</button>
           </>
