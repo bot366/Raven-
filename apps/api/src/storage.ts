@@ -14,8 +14,9 @@ const client = configured ? new S3Client({
   forcePathStyle: true
 }) : null;
 
-export function assertStorageConfigured(): asserts client {
+export function assertStorageConfigured(): S3Client {
   if (!client || !config.R2_BUCKET) throw new Error("R2_NOT_CONFIGURED");
+  return client;
 }
 export async function createUploadUrl(key:string,contentType:string,expiresIn=300) {
   assertStorageConfigured();
