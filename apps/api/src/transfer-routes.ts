@@ -115,7 +115,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
         const a=await db.query("INSERT INTO chunk_upload_attempts(id,transfer_id,chunk_index,object_key,idempotency_key,expected_size_bytes,upload_expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes') RETURNING id,expected_size_bytes,upload_expires_at",[attemptId,id.data,index.data,key,idempotency,size]);
         return {...a.rows[0],contentType:c.rows[0].content_type};
       });
-      const uploadUrl=storageDriver()==="r2"
+      const uploadUrl=storageDriver()!=="local"
         ? await createUploadUrl(record.object_key,record.contentType,Number(record.expected_size_bytes),300)
         : `/api/v1/transfers/${id.data}/chunks/${index.data}/attempts/${record.id}/content`;
       return reply.code(201).send({attemptId:record.id,uploadUrl,uploadMode:storageDriver(),expiresAt:record.upload_expires_at,expectedCiphertextBytes:record.expected_size_bytes,requiredHeaders:{"Content-Type":record.contentType}});
