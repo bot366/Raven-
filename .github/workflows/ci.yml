@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, raven-v1-stage1a-auth, raven-v1-google-registration, raven-v1-stage1b-encryption, raven-v1-stages2-4-build]
+    branches: [main, raven-v1-stage1a-auth, raven-v1-google-registration, raven-v1-stage1b-encryption, raven-v1-stages2-4-build, raven-v1-test-ready]
   pull_request:
 # Validate migrations 001–004, builds, dependency audit and browser crypto protocol tests.
 # Keep this workflow enabled on the Stage 2–4 feature branch.
