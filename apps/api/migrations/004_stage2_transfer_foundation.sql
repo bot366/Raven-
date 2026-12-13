@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS transfer_chunks (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE(transfer_id,chunk_index),
   CHECK (
-    (state='verified' AND accepted_object_key IS NOT NULL AND ciphertext_sha256 IS NOT NULL AND verified_at IS NOT NULL)
+    (state='verified' AND accepted_object_key IS NOT NULL AND ciphertext_sha256 IS NOT NULL AND nonce IS NOT NULL AND verified_at IS NOT NULL)
     OR state <> 'verified'
   )
 );
@@ -190,5 +190,14 @@ $$;
 DROP TRIGGER IF EXISTS usage_records_no_update ON usage_records;
 CREATE TRIGGER usage_records_no_update BEFORE UPDATE OR DELETE ON usage_records
   FOR EACH ROW EXECUTE FUNCTION raven_reject_ledger_mutation();
+
+CREATE OR REPLACE FUNCTION raven_reject_audit_mutation() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+  RAISE EXCEPTION 'admin_audit_logs is append-only';
+END;
+$;
+DROP TRIGGER IF EXISTS admin_audit_logs_no_update ON admin_audit_logs;
+CREATE TRIGGER admin_audit_logs_no_update BEFORE UPDATE OR DELETE ON admin_audit_logs
+  FOR EACH ROW EXECUTE FUNCTION raven_reject_audit_mutation();
 
 COMMIT;
