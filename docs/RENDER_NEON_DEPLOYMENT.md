@@ -1,60 +1,58 @@
-# Deploy Raven Works to Render + Neon (without Cloudflare)
+# Deploy Raven Works to Render + Neon + Backblaze B2
 
-This is the temporary test deployment path. It lets you test Google sign-in, encryption setup, registered-recipient sending, encrypted chunk uploads and downloads without creating a Cloudflare account.
+This is the current test-deployment path. It uses Backblaze B2 as the object store through its S3-compatible API. The storage interface is provider-neutral, so Cloudflare R2 can be adopted later without changing the transfer protocol or browser encryption.
 
-## What this deployment uses
+## Services
 
 - Render web service: hosts the API and built React frontend on one origin.
-- Neon PostgreSQL: stores accounts, sessions, transfer metadata and usage records.
-- Render persistent disk: stores encrypted chunk objects while `STORAGE_DRIVER=local`.
-- Cloudflare R2 is optional and can be configured later by changing `STORAGE_DRIVER=r2` and adding the four R2 secrets.
-
-**Important:** Render's ordinary filesystem is ephemeral. The included Render blueprint attaches a persistent disk and uses the paid Starter service plan. Do not remove the disk, scale this service to multiple instances, or use the local adapter for a production multi-region service. The local adapter is a single-instance test path.
+- Neon PostgreSQL: stores accounts, sessions, transfer metadata, usage records and cleanup jobs.
+- Backblaze B2: stores encrypted chunk objects. Raven uploads ciphertext directly to B2 using short-lived presigned URLs.
+- Google OpenID Connect: account sign-in. Raven does not send account-verification, transfer, or expiry emails.
 
 ## Before deploying
 
 1. Create a Neon PostgreSQL project and copy its pooled connection string.
-2. Create a Render account and connect the `bot366/Raven-` GitHub repository.
-3. Select the `raven-v1-test-ready` branch and use the included `render.yaml` Blueprint.
-4. In Render, set the following environment variables:
+2. Create a private Backblaze B2 bucket.
+3. In Backblaze, create an application key restricted to that bucket with the minimum permissions needed for list, read, write and delete. Keep the key ID and application key private.
+4. Note the bucket's S3 region (for example, a region such as `us-west-004`). Backblaze's S3 endpoint follows `https://s3.<region>.backblazeb2.com`. The `B2_ENDPOINT` field is optional if the standard endpoint is used.
+5. Create a Render account and connect the `bot366/Raven-` GitHub repository.
+6. Select the `raven-v1-test-ready` branch and use the included `render.yaml` Blueprint. The service uses object storage, so it does not need a Render persistent disk.
+7. In Render, set:
    - `DATABASE_URL`: Neon pooled connection string.
-   - `APP_ORIGIN`: the full Render service origin, e.g. `https://raven-works.onrender.com`.
-   - `WEB_APP_URL`: the same full Render service origin.
-   - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: your Google OAuth web-client credentials.
+   - `APP_ORIGIN`: full Render HTTPS origin, e.g. `https://raven-works.onrender.com`.
+   - `WEB_APP_URL`: the same Render origin.
+   - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: Google OAuth web-client credentials.
    - `GOOGLE_REDIRECT_URI`: `https://YOUR-RENDER-HOST/api/v1/auth/google/callback`.
    - `RAVEN_ADMIN_EMAIL`: the Google-verified email that should receive the initial Super Administrator role.
-5. Keep `STORAGE_DRIVER=local` and `LOCAL_STORAGE_DIR=/var/data/raven/objects`. Do not add R2 credentials yet.
-6. In Google Cloud OAuth settings, add the Render callback URL above as an authorized redirect URI. Add the Render origin as an authorized JavaScript origin if requested by the Google client configuration.
-7. Deploy. Render runs the included versioned migration command as its pre-deploy step. It applies migrations 001–005 in order and records each successful migration. Use a new empty Neon database for the first test deployment; do not point this initial migration runner at an existing database without reviewing its schema first.
-8. Visit the Render URL. Sign in with Google, choose a Raven username, create an encryption identity, save and confirm the recovery phrase, then unlock it to open the transfer workspace.
+   - `B2_REGION`, `B2_KEY_ID`, `B2_APPLICATION_KEY`, and `B2_BUCKET`.
+   - `B2_ENDPOINT` only if you need to override the standard regional endpoint.
+8. In Google Cloud OAuth settings, add the exact Render callback URL as an authorized redirect URI. Add the Render origin as an authorized JavaScript origin if requested.
+9. Keep `STORAGE_DRIVER=b2`. Render runs migrations 001–005 in its pre-deploy step. Use a new empty Neon database for the first deployment; do not point the migration runner at an existing database without reviewing its schema first.
+10. Visit the Render URL. Sign in with Google, choose a Raven username, create an encryption identity, save and confirm the recovery phrase, then unlock it to open the transfer workspace.
 
-## Test the transfer flow
+## Current transfer test
 
-- Register a second Google account on Raven and choose a username.
-- Set up an encryption identity on that account.
-- From the first account, look up the second username and compare the displayed recipient fingerprint through a separate trusted channel before sending.
-- Select a file (up to 500 MB) and send it.
-- Sign into the recipient account, unlock encryption, and open the received file from the inbox.
-- Raven verifies ciphertext hashes before making chunks downloadable; the recipient's browser verifies and decrypts each chunk.
+- Register a second Google account and choose a Raven username.
+- Set up its encryption identity.
+- From the first account, look up the second username and verify the recipient fingerprint through a separate trusted channel.
+- Send a file up to 500 MB.
+- Sign in as the recipient, unlock encryption and download the file from the inbox.
+- Raven verifies ciphertext hashes before accepting objects; the recipient browser verifies and decrypts chunks.
+- Pause an upload, refresh or sign in again, reselect the exact original file and resume from its encrypted local checkpoint.
 
-The upload engine supports pause/retry and browser-restart resume: select the same original file after signing back in and unlocking the same encryption identity. The file key is stored only as a locally encrypted IndexedDB checkpoint. Expiry, cancellation and retryable object deletion are handled by a background cleanup worker. Live download during upload, guest links, email notifications, expiry reminders, full admin dashboard and periodic storage reconciliation are not included yet.
+## Backblaze B2 and later Cloudflare R2
 
-## Moving to Cloudflare R2 later
+The backend uses the same S3 command interface for B2 and R2. For B2, configure `STORAGE_DRIVER=b2` and the B2 variables above. When you later move to R2, configure `STORAGE_DRIVER=r2` and `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET`, then configure the R2 bucket's CORS rules for the Raven origin.
 
-When you are ready, create a private R2 bucket and restricted credentials, configure bucket CORS for the Raven origin, then set:
+Changing providers does not copy existing objects. Before switching a live bucket, stop new transfers, run a verified object migration that checks object size and SHA-256, update the storage configuration, verify reads and deletes, and only then resume traffic. Do not simply point Raven at an empty R2 bucket and expect existing B2 objects to appear.
 
-- `STORAGE_DRIVER=r2`
-- `R2_ACCOUNT_ID`
-- `R2_ACCESS_KEY_ID`
-- `R2_SECRET_ACCESS_KEY`
-- `R2_BUCKET`
+## Email delivery is intentionally disabled
 
-The code supports the R2 adapter, but switching drivers does **not** move existing objects from the Render disk to R2. For this test deployment, treat local-storage test transfers as disposable or perform a separate verified object migration before switching.
+There is no Resend integration, email verification, transfer email, expiry reminder, or email-delivery worker in this release. Users sign in through Google OIDC. In-app notification functionality can be added independently later; no email credentials or sending domain are required.
 
 ## Security and operational limits
 
-- Only encrypted ciphertext is written to the Render disk.
-- The local adapter is not a substitute for R2's object durability, global availability or scalable delivery.
-- A Render persistent disk is tied to one service instance; do not horizontally scale the local-storage deployment.
-- Google OAuth credentials and the Neon connection string belong in Render's environment secret settings, never in Git or chat.
-- This is a test deployment guide, not a production security approval. Independent cryptographic review and broader browser, network interruption, quota, cleanup and storage integration tests remain required.
+- The browser encrypts file chunks before upload; B2 receives ciphertext only.
+- Use a private bucket and bucket-restricted application key. Never place B2 or Neon secrets in Git or chat.
+- Presigned object URLs are short-lived; only verified chunks become downloadable.
+- This is a test deployment, not production security approval. Live download during upload, guest delivery/revocation, periodic storage reconciliation, full admin tooling, broader network/browser tests, independent cryptographic review and low-end-device KDF benchmarking remain release blockers.
