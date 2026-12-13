@@ -1,52 +1,151 @@
-import {useEffect,useState} from "react";
-const API=(import.meta as any).env.VITE_API_BASE_URL||"http://localhost:4000";
-type User={id:string;email:string;role:string;planId:string;emailVerified:boolean};
-type Mode="login"|"register"|"forgot"|"verify"|"resend"|"reset"|"admin-setup";
-async function request(path:string,body?:unknown){
- const response=await fetch(API+path,{method:body===undefined?"GET":"POST",credentials:"include",headers:body===undefined?undefined:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
- const data=await response.json().catch(()=>({message:"Unexpected server response."}));
- if(!response.ok){const error=new Error(data.message||"Request failed.");(error as any).code=data.error;throw error;}
- return data;
+import { useEffect, useState } from "react";
+
+const API = (import.meta as any).env.VITE_API_BASE_URL || "http://localhost:4000";
+
+type User = {
+  id: string;
+  email: string;
+  username: string | null;
+  role: string;
+  planId: string;
+  onboardingCompleted: boolean;
+};
+
+async function request(path: string, body?: unknown) {
+  const response = await fetch(API + path, {
+    method: body === undefined ? "GET" : "POST",
+    credentials: "include",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({ message: "Unexpected server response." }));
+  if (!response.ok) {
+    const error = new Error(data.message || "Request failed.");
+    (error as any).code = data.error;
+    throw error;
+  }
+  return data;
 }
-export default function App(){
- const params=new URLSearchParams(location.search),token=params.get("token")||"";
- const initialMode:Mode=location.pathname.includes("admin")?"admin-setup":location.pathname.includes("reset")?"reset":location.pathname.includes("register")?"register":token?"verify":"login";
- const [mode,setMode]=useState<Mode>(initialMode),[user,setUser]=useState<User|null>(null);
- const [email,setEmail]=useState(""),[password,setPassword]=useState(""),[inviteToken,setInviteToken]=useState(token);
- const [notice,setNotice]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
- useEffect(()=>{request("/api/v1/auth/me").then(d=>setUser(d.user)).catch(()=>{});},[]);
- async function submit(e:React.FormEvent){
-  e.preventDefault();setBusy(true);setError("");setNotice("");
-  try{
-   if(mode==="login"){const d=await request("/api/v1/auth/login",{email,password});setUser(d.user);setNotice("Signed in successfully.");}
-   else if(mode==="register"){const d=await request("/api/v1/auth/register",{email,password,inviteToken});setNotice(d.message);setMode("resend");}
-   else if(mode==="forgot"){const d=await request("/api/v1/auth/forgot-password",{email});setNotice(d.message);}
-   else if(mode==="resend"){const d=await request("/api/v1/auth/resend-verification",{email});setNotice(d.message);}
-   else if(mode==="verify"){const d=await request("/api/v1/auth/verify-email",{token});setNotice(d.message);setMode("login");}
-   else {const path=mode==="reset"?"/api/v1/auth/reset-password":"/api/v1/admin/bootstrap/complete";const d=await request(path,{token,password});setNotice(d.message);setMode("login");}
-  }catch(err){const failure=err as Error&{code?:string};setError(failure.message||"Something went wrong.");if(failure.code==="email_not_verified")setMode("resend");}
-  finally{setBusy(false);}
- }
- async function logout(){try{await request("/api/v1/auth/logout",{});}catch{}setUser(null);setNotice("Signed out.");}
- const title=mode==="login"?"Welcome back":mode==="register"?"Create your account":mode==="forgot"?"Reset your password":mode==="verify"?"Verify your email":mode==="resend"?"Resend verification email":mode==="reset"?"Choose a new password":"Set up administrator";
- return <main className="shell">
-  <header><div className="mark">R</div><div><strong>RAVEN WORKS</strong><span>Secure file transfer</span></div></header>
-  <section className="panel">
-   {user?<><p className="eyebrow">ACCOUNT</p><h1>You’re signed in.</h1><p className="muted">{user.email}</p><div className="details"><span>Role</span><b>{user.role}</b><span>Plan</span><b>{user.planId}</b></div><button onClick={logout}>Sign out</button></>:
-   <><p className="eyebrow">RAVEN WORKS / ACCOUNT</p><h1>{title}</h1><p className="muted">{mode==="register"?"Use the invitation link sent to your email.":mode==="login"?"Sign in to manage your transfers.":mode==="resend"?"Enter the address you registered with. If verification is still pending, we’ll send a fresh link.": "Follow the instructions to secure your account."}</p>
-    <form onSubmit={submit}>
-     {(mode==="login"||mode==="register"||mode==="forgot"||mode==="resend")&&<label>Email address<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required/></label>}
-     {(mode==="login"||mode==="register"||mode==="reset"||mode==="admin-setup")&&<label>{mode==="login"?"Password":"Create password"}<input type="password" autoComplete={mode==="login"?"current-password":"new-password"} value={password} onChange={e=>setPassword(e.target.value)} minLength={12} required/></label>}
-     {mode==="register"&&<label>Invitation token<input value={inviteToken} onChange={e=>setInviteToken(e.target.value)} required/></label>}
-     {mode==="verify"&&<p className="muted">Continue to verify the email address associated with this one-time link.</p>}
-     {(mode==="reset"||mode==="admin-setup")&&<p className="muted">Use at least 12 characters, including uppercase, lowercase and a number.</p>}
-     <button disabled={busy}>{busy?"Please wait…":mode==="login"?"Sign in":mode==="register"?"Create account":mode==="forgot"?"Send reset link":mode==="verify"?"Verify email":mode==="resend"?"Resend verification email":mode==="reset"?"Change password":"Complete setup"}</button>
-    </form>
-    {mode==="login"&&<nav><button className="link" onClick={()=>setMode("forgot")}>Forgot password?</button><button className="link" onClick={()=>setMode("register")}>Have an invitation?</button></nav>}
-    {mode!=="login"&&mode!=="verify"&&<button className="link" onClick={()=>{setError("");setNotice("");setMode("login");}}>Back to sign in</button>}
-   </>}
-   {notice&&<p className="notice">{notice}</p>}{error&&<p className="error">{error}</p>}
-  </section>
-  <footer>Account login is separate from encryption unlock. Encryption keys are not created in this stage.</footer>
- </main>;
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [username, setUsername] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    request("/api/v1/auth/me")
+      .then(data => setUser(data.user))
+      .catch(() => {
+        const reason = new URLSearchParams(location.search).get("auth_error");
+        if (reason === "google_cancelled") setError("Google sign-in was cancelled. You can try again.");
+        else if (reason === "google_account_conflict") setError("That Google account conflicts with an existing Raven account. Contact support.");
+        else if (reason === "account_unavailable") setError("This Raven account is currently unavailable.");
+        else if (reason) setError("Google sign-in could not be completed. Please try again.");
+      })
+      .finally(() => setBusy(false));
+  }, []);
+
+  function signIn() {
+    setError("");
+    location.assign(API + "/api/v1/auth/google");
+  }
+
+  async function chooseUsername(event: React.FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      await request("/api/v1/profile/username", { username });
+      const data = await request("/api/v1/auth/me");
+      setUser(data.user);
+      setNotice("Your Raven username is ready.");
+    } catch (failure) {
+      setError((failure as Error).message || "Could not save that username.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function logout() {
+    try {
+      await request("/api/v1/auth/logout", {});
+    } finally {
+      setUser(null);
+      setUsername("");
+      setNotice("You have signed out.");
+    }
+  }
+
+  if (busy) {
+    return <main className="shell"><header><div className="mark">R</div><div><strong>RAVEN WORKS</strong><span>Secure file transfer</span></div></header><section className="panel"><p className="muted">Checking your Raven session…</p></section></main>;
+  }
+
+  return (
+    <main className="shell">
+      <header>
+        <div className="mark">R</div>
+        <div><strong>RAVEN WORKS</strong><span>Secure file transfer</span></div>
+      </header>
+      <section className="panel">
+        {user ? user.onboardingCompleted && user.username ? (
+          <>
+            <p className="eyebrow">RAVEN ACCOUNT</p>
+            <h1>Welcome, {user.username}.</h1>
+            <p className="muted">Your Raven account is connected.</p>
+            <div className="details">
+              <span>Username</span><b>@{user.username}</b>
+              <span>Google email</span><b>{user.email}</b>
+              <span>Account type</span><b>{user.role === "super_admin" ? "Super Administrator" : "Standard account"}</b>
+              <span>Plan</span><b>{user.planId}</b>
+            </div>
+            <div className="notice">Your account session is managed by Raven. Losing access to Google will not immediately end an existing Raven session.</div>
+            <button className="secondary" onClick={logout}>Sign out</button>
+          </>
+        ) : (
+          <>
+            <p className="eyebrow">ONE LAST STEP</p>
+            <h1>Choose your username.</h1>
+            <p className="muted">This is how other people will identify you on Raven. Your username must be unique.</p>
+            <form onSubmit={chooseUsername}>
+              <label>
+                Raven username
+                <input
+                  autoFocus
+                  autoComplete="username"
+                  value={username}
+                  onChange={event => setUsername(event.target.value)}
+                  minLength={3}
+                  maxLength={24}
+                  pattern="[A-Za-z0-9][A-Za-z0-9_-]{1,22}[A-Za-z0-9]"
+                  placeholder="e.g. raven_user"
+                  required
+                />
+              </label>
+              <p className="hint">3–24 characters. Letters, numbers, underscores and hyphens. Must start and end with a letter or number.</p>
+              <button disabled={saving}>{saving ? "Saving…" : "Continue"}</button>
+            </form>
+            <button className="link" onClick={logout}>Sign out</button>
+          </>
+        ) : (
+          <>
+            <p className="eyebrow">SECURE FILE TRANSFER, ANYWHERE</p>
+            <h1>Move files without the hassle.</h1>
+            <p className="muted">Create your Raven account with Google. Then choose a unique username. No invitation or separate Raven password required.</p>
+            <button className="google-button" onClick={signIn}>
+              <span className="google-g" aria-hidden="true">G</span>
+              Continue with Google
+            </button>
+            <p className="hint">Raven uses Google to confirm your account. Your files will have a separate encryption system, so Google never receives your file keys.</p>
+          </>
+        )}
+        {notice && <p className="notice">{notice}</p>}
+        {error && <p className="error">{error}</p>}
+      </section>
+      <footer>Google signs you into Raven. Separate encryption keys will protect your files and will not be stored in your Google account.</footer>
+    </main>
+  );
 }
