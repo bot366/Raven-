@@ -12,6 +12,7 @@ import { pool, transaction } from "./db.js";
 import { config, isProduction } from "./config.js";
 import { createToken, hashToken } from "./security.js";
 import { registerTransferRoutes } from "./transfer-routes.js";
+import { startCleanupWorker } from "./cleanup.js";
 
 const COOKIE = isProduction ? "__Host-raven_session" : "raven_session";
 const OAUTH_STATE = isProduction ? "__Host-raven_oauth_state" : "raven_oauth_state";
@@ -505,7 +506,9 @@ export function buildServer() {
 
 if (process.env.NODE_ENV !== "test") {
   const app = buildServer();
-  app.listen({ port: config.PORT, host: "0.0.0.0" }).catch(error => {
+  app.listen({ port: config.PORT, host: "0.0.0.0" }).then(() => {
+    startCleanupWorker(app.log);
+  }).catch(error => {
     app.log.error(error);
     process.exit(1);
   });
