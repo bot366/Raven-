@@ -107,7 +107,7 @@ export async function runStorageReconciliation(){
           }
         }
       }
-      token=page.IsTruncated?page.NextContinuationToken||undefined:undefined;
+      token=page.IsTruncated?(page as {NextContinuationToken?:string}).NextContinuationToken||undefined:undefined;
     }while(token);
     for(const key of expected)if(!found.has(key))missing++;
     await pool.query(
