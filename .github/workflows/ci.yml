@@ -5,6 +5,7 @@ on:
   pull_request:
 # Validate migrations 001–004, builds, dependency audit and browser crypto protocol tests.
 # Keep this workflow enabled on the Stage 2–4 feature branch.
+# Encryption tests include recovery rewrapping and Ed25519 challenge proofs.
 jobs:
   verify:
     runs-on: ubuntu-latest
