@@ -200,7 +200,7 @@ DROP TRIGGER IF EXISTS usage_records_no_update ON usage_records;
 CREATE TRIGGER usage_records_no_update BEFORE UPDATE OR DELETE ON usage_records
   FOR EACH ROW EXECUTE FUNCTION raven_reject_ledger_mutation();
 
-CREATE OR REPLACE FUNCTION raven_reject_audit_mutation() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION raven_reject_audit_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
 CREATE OR REPLACE FUNCTION raven_reject_audit_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 END;
@@ -377,7 +377,7 @@ CREATE OR REPLACE FUNCTION raven_reject_audit_mutation() RETURNS trigger LANGUAG
 BEGIN
   RAISE EXCEPTION 'admin_audit_logs is append-only';
 END;
-$;
+$$;
 DROP TRIGGER IF EXISTS admin_audit_logs_no_update ON admin_audit_logs;
 CREATE TRIGGER admin_audit_logs_no_update BEFORE UPDATE OR DELETE ON admin_audit_logs
   FOR EACH ROW EXECUTE FUNCTION raven_reject_audit_mutation();
