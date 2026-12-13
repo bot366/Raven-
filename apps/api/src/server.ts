@@ -3,6 +3,8 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
+import fastifyStatic from "@fastify/static";
+import path from "node:path";
 import { OAuth2Client, CodeChallengeMethod } from "google-auth-library";
 import { createHash, randomBytes, timingSafeEqual, createPublicKey, verify as verifySignature } from "node:crypto";
 import { z } from "zod";
@@ -113,6 +115,9 @@ export function buildServer() {
     methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"]
   });
   app.register(rateLimit, { global: true, max: 120, timeWindow: "1 minute" });
+  app.register(fastifyStatic, { root: path.resolve(process.cwd(), "apps/web/dist"), prefix: "/", wildcard: false });
+  app.get("/", async (_request, reply) => reply.sendFile("index.html"));
+  app.get("/*", async (_request, reply) => reply.sendFile("index.html"));
   app.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: 8 * 1024 * 1024 + 16 }, (_request, body, done) => done(null, body));
 
   app.addHook("onRequest", async (request, reply) => {
