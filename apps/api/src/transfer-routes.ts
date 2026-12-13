@@ -201,7 +201,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     const p=request.params as any,id=z.string().uuid().safeParse(p.transferId),index=z.coerce.number().int().min(0).safeParse(p.index);
     if(!id.success||!index.success)return reply.code(400).send({error:"invalid_chunk",message:"Invalid transfer or chunk identifier."});
     const q=await pool.query(
-      "SELECT c.accepted_object_key,c.ciphertext_size_bytes,c.ciphertext_sha256,c.nonce FROM transfer_chunks c JOIN transfers t ON t.id=c.transfer_id LEFT JOIN recipients r ON r.transfer_id=t.id AND r.user_id=$3 AND r.revoked_at IS NULL WHERE t.id=$1 AND c.chunk_index=$2 AND c.state='verified' AND (t.owner_user_id=$3 OR r.id IS NOT NULL) AND (t.expires_at IS NULL OR t.expires_at>now())",
+      "SELECT c.accepted_object_key,c.ciphertext_size_bytes,c.ciphertext_sha256,c.nonce FROM transfer_chunks c JOIN transfers t ON t.id=c.transfer_id LEFT JOIN recipients r ON r.transfer_id=t.id AND r.user_id=$3 AND r.revoked_at IS NULL WHERE t.id=$1 AND c.chunk_index=$2 AND c.state='verified' AND t.state IN ('uploading','ready') AND (t.owner_user_id=$3 OR r.id IS NOT NULL) AND (t.expires_at IS NULL OR t.expires_at>now()) AND (r.expires_at IS NULL OR r.expires_at>now())",
       [id.data,index.data,options.getUserId(request)]
     );
     if(!q.rowCount)return reply.code(404).send({error:"chunk_unavailable",message:"Verified chunk is unavailable."});
@@ -275,7 +275,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
 
   app.get("/api/v1/inbox",auth,async request=>{
     const q=await pool.query(
-      "SELECT t.id,t.file_name,t.declared_size_bytes,t.encrypted_size_bytes,t.chunk_count,t.state,t.created_at,t.expires_at,u.username AS sender_username,u.id AS sender_user_id,k.key_version AS sender_key_version,k.fingerprint AS sender_fingerprint,ke.envelope FROM recipients r JOIN transfers t ON t.id=r.transfer_id JOIN key_envelopes ke ON ke.recipient_id=r.id JOIN users u ON u.id=t.owner_user_id JOIN user_keys k ON k.user_id=u.id AND k.signing_public_key=decode(ke.envelope->>'senderSigningPublicKey','base64') WHERE r.user_id=$1 AND r.revoked_at IS NULL ORDER BY t.created_at DESC LIMIT 100",
+      "SELECT t.id,t.file_name,t.declared_size_bytes,t.encrypted_size_bytes,t.chunk_count,t.state,t.created_at,t.expires_at,u.username AS sender_username,u.id AS sender_user_id,k.key_version AS sender_key_version,k.fingerprint AS sender_fingerprint,ke.envelope FROM recipients r JOIN transfers t ON t.id=r.transfer_id JOIN key_envelopes ke ON ke.recipient_id=r.id JOIN users u ON u.id=t.owner_user_id JOIN user_keys k ON k.user_id=u.id AND k.signing_public_key=decode(ke.envelope->>'senderSigningPublicKey','base64') WHERE r.user_id=$1 AND r.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at>now()) ORDER BY t.created_at DESC LIMIT 100",
       [options.getUserId(request)]
     );
     return {transfers:q.rows};
