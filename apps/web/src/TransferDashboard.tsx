@@ -1,0 +1,194 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  createTransferFileKey, encryptTransferChunk, decryptTransferChunk,
+  createRecipientEnvelope, openRecipientEnvelope, type KeyEnvelope
+} from "./transfer-crypto";
+import type { PrivateBundle } from "./crypto";
+
+const API=(import.meta as any).env.VITE_API_BASE_URL ?? ((import.meta as any).env.DEV ? "http://localhost:4000" : "");
+const CHUNK_SIZE=8*1024*1024;
+const MAX_FILE=500*1024*1024;
+
+type UserKey={userId:string;username:string;keyVersion:number;keyAgreementPublicKey:string;signingPublicKey:string;fingerprint:string};
+type InboxItem={id:string;file_name:string;declared_size_bytes:string;encrypted_size_bytes:string;chunk_count:number;state:string;sender_username:string;sender_fingerprint:string;created_at:string};
+type Manifest={
+  transfer:{id:string;fileName:string;declaredSizeBytes:number;encryptedSizeBytes:number;chunkCount:number;state:string;expiresAt:string|null};
+  sender:{userId:string;username:string;keyVersion:number;signingPublicKey:string;fingerprint:string};
+  envelope:KeyEnvelope;
+  chunks:{chunk_index:number;plaintext_size_bytes:number;ciphertext_size_bytes:number|null;ciphertext_sha256:string|null;nonce:string|null;state:string}[];
+  trusted:boolean;
+};
+
+async function api(path:string,body?:unknown,headers:Record<string,string>={}) {
+  const response=await fetch(API+path,{
+    method:body===undefined?"GET":"POST",credentials:"include",
+    headers:body===undefined?headers:{"Content-Type":"application/json",...headers},
+    body:body===undefined?undefined:JSON.stringify(body)
+  });
+  const data=await response.json().catch(()=>({message:"Unexpected server response."}));
+  if(!response.ok)throw new Error(data.message||"Raven request failed.");
+  return data;
+}
+const bytes=(value:string)=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
+const formatBytes=(value:number)=>value<1024?value+" B":value<1024*1024?(value/1024).toFixed(1)+" KB":(value/1024/1024).toFixed(1)+" MB";
+
+export default function TransferDashboard({privateBundle}:{privateBundle:PrivateBundle}) {
+  const [recipientName,setRecipientName]=useState("");
+  const [recipient,setRecipient]=useState<UserKey|null>(null);
+  const [file,setFile]=useState<File|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [paused,setPaused]=useState(false);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const [progress,setProgress]=useState(0);
+  const [nextChunk,setNextChunk]=useState(0);
+  const [transferId,setTransferId]=useState<string|null>(null);
+  const [fileKey,setFileKey]=useState<Uint8Array|null>(null);
+  const [inbox,setInbox]=useState<InboxItem[]>([]);
+  const [sent,setSent]=useState<any[]>([]);
+  const [usage,setUsage]=useState<{committedBytes:number;reservedBytes:number}>({committedBytes:0,reservedBytes:0});
+  const pauseRef=useRef(false);
+
+  const refresh=useCallback(async()=>{
+    const [incoming,outgoing,used]=await Promise.all([
+      api("/api/v1/inbox"),api("/api/v1/transfers"),api("/api/v1/storage/usage")
+    ]);
+    setInbox(incoming.transfers||[]);
+    setSent(outgoing.transfers||[]);
+    setUsage(used);
+  },[]);
+
+  useEffect(()=>{refresh().catch(e=>setError(e.message));},[refresh]);
+
+  async function lookupRecipient(){
+    setError("");setRecipient(null);
+    try{
+      const data=await api("/api/v1/users/lookup?username="+encodeURIComponent(recipientName.trim()));
+      setRecipient(data);
+    }catch(e){setError((e as Error).message);}
+  }
+
+  async function startTransfer(resume=false){
+    if(!file)return;
+    if(!recipient)return setError("Look up and confirm a Raven recipient first.");
+    if(!resume&&(file.size<=0||file.size>MAX_FILE))return setError("V1 supports files up to 500 MB.");
+    if(!resume){
+      setError("");setNotice("");setBusy(true);setPaused(false);pauseRef.current=false;
+      try{
+        const created=await api("/api/v1/transfers",{fileName:file.name,sizeBytes:file.size,contentType:file.type||"application/octet-stream"},{"Idempotency-Key":crypto.randomUUID()});
+        const id=created.transferId as string;
+        const key=createTransferFileKey();
+        const identity=await api("/api/v1/keys/me");
+        if(!identity.key)throw new Error("Your encryption identity is not ready.");
+        const envelope=await createRecipientEnvelope({
+          fileKey:key,transferId:id,recipientKeyVersion:recipient.keyVersion,
+          recipientX25519PublicKey:recipient.keyAgreementPublicKey,
+          senderEd25519PrivateKey:privateBundle.ed25519PrivateKey,
+          senderEd25519PublicKey:identity.key.signingPublicKey
+        });
+        await api("/api/v1/transfers/"+id+"/recipient",{username:recipient.username,envelope});
+        setTransferId(id);setFileKey(key);setNextChunk(0);setProgress(0);
+        await uploadChunks(id,key,file,0);
+      }catch(e){setError((e as Error).message);setBusy(false);}
+    }else if(transferId&&fileKey){
+      setError("");setBusy(true);setPaused(false);pauseRef.current=false;
+      await uploadChunks(transferId,fileKey,file,nextChunk);
+    }
+  }
+
+  async function uploadChunks(id:string,key:Uint8Array,source:File,start:number){
+    try{
+      const count=Math.ceil(source.size/CHUNK_SIZE);
+      for(let index=start;index<count;index++){
+        if(pauseRef.current){setNextChunk(index);setPaused(true);setBusy(false);return;}
+        const plain=new Uint8Array(await source.slice(index*CHUNK_SIZE,Math.min(source.size,(index+1)*CHUNK_SIZE)).arrayBuffer());
+        const encrypted=await encryptTransferChunk(key,id,index,plain);
+        const attempt=await api("/api/v1/transfers/"+id+"/chunks/"+index+"/attempts",{},{"Idempotency-Key":crypto.randomUUID()});
+        if(attempt.uploadMode==="local"){
+          const uploaded=await fetch(API+attempt.uploadUrl,{method:"PUT",credentials:"include",headers:{"Content-Type":"application/octet-stream"},body:encrypted.ciphertext});
+          if(!uploaded.ok){const d=await uploaded.json().catch(()=>({}));throw new Error(d.message||"Chunk upload failed.");}
+        }else{
+          const uploaded=await fetch(attempt.uploadUrl,{method:"PUT",headers:attempt.requiredHeaders,body:encrypted.ciphertext});
+          if(!uploaded.ok)throw new Error("Cloud storage rejected a chunk. Try again.");
+        }
+        await api("/api/v1/transfers/"+id+"/chunks/"+index+"/complete",{attemptId:attempt.attemptId,sha256:encrypted.sha256,nonce:encrypted.nonce});
+        setNextChunk(index+1);setProgress(Math.round(((index+1)/count)*100));
+      }
+      setNotice("Transfer uploaded and verified. It is available in the recipient's Raven inbox.");
+      setBusy(false);setPaused(false);setFile(null);setFileKey(null);setTransferId(null);setNextChunk(0);
+      await refresh();
+    }catch(e){
+      setError((e as Error).message+" Your progress in this tab is kept where possible; choose Resume to retry the current chunk.");
+      setBusy(false);setPaused(true);setNextChunk(v=>v);
+    }
+  }
+
+  function pauseUpload(){pauseRef.current=true;setPaused(true);}
+
+  async function receive(item:InboxItem){
+    setError("");setNotice("");
+    try{
+      const manifest:Manifest=await api("/api/v1/inbox/"+item.id);
+      if(manifest.transfer.state!=="ready")throw new Error("The sender is still uploading. You can try again when the transfer is ready.");
+      if(!manifest.trusted){
+        const accepted=window.confirm(
+          "First-time sender key check\n\nSender: @"+manifest.sender.username+"\nFingerprint:\n"+manifest.sender.fingerprint.match(/.{1,4}/g)?.join(" ")+"\n\nOnly accept if you have verified this fingerprint with the sender through a trusted channel."
+        );
+        if(!accepted)return;
+        await api("/api/v1/trusted-keys",{userId:manifest.sender.userId,keyVersion:manifest.sender.keyVersion,fingerprint:manifest.sender.fingerprint});
+      }
+      const key=await openRecipientEnvelope({
+        envelope:manifest.envelope,recipientX25519PrivateKey:privateBundle.x25519PrivateKey,
+        expectedSenderEd25519PublicKey:manifest.sender.signingPublicKey
+      });
+      const parts:BlobPart[]=[];
+      for(const chunk of manifest.chunks){
+        if(chunk.state!=="verified")throw new Error("A file chunk is not ready yet. Try again shortly.");
+        const authorization=await api("/api/v1/transfers/"+item.id+"/chunks/"+chunk.chunk_index+"/download",{});
+        const response=authorization.downloadPath
+          ? await fetch(API+authorization.downloadPath,{credentials:"include"})
+          : await fetch(authorization.downloadUrl);
+        if(!response.ok)throw new Error("Could not download chunk "+(chunk.chunk_index+1)+".");
+        const ciphertext=new Uint8Array(await response.arrayBuffer());
+        const plain=await decryptTransferChunk(key,{
+          protocolVersion:1,transferId:item.id,chunkIndex:chunk.chunk_index,
+          plaintextSize:chunk.plaintext_size_bytes,nonce:chunk.nonce!,
+          ciphertext,sha256:chunk.ciphertext_sha256!
+        });
+        parts.push(plain.buffer as ArrayBuffer);
+      }
+      const blob=new Blob(parts,{type:"application/octet-stream"});
+      const url=URL.createObjectURL(blob);
+      const anchor=document.createElement("a");anchor.href=url;anchor.download=manifest.transfer.fileName;anchor.click();
+      URL.revokeObjectURL(url);
+      setNotice("Downloaded and decrypted "+manifest.transfer.fileName+".");
+    }catch(e){setError((e as Error).message);}
+  }
+
+  return <section className="transfer-workspace">
+    <div className="workspace-heading"><div><p className="eyebrow">RAVEN TRANSFERS</p><h2>Send a file</h2></div><span className="storage-pill">{formatBytes(usage.committedBytes)} stored</span></div>
+    <p className="muted">Files are encrypted in this browser before upload. Raven stores encrypted chunks only.</p>
+    <div className="transfer-form">
+      <label>Recipient's Raven username
+        <div className="inline-field"><input value={recipientName} onChange={e=>{setRecipientName(e.target.value);setRecipient(null);}} placeholder="e.g. alex_raven"/><button type="button" className="secondary compact" onClick={lookupRecipient} disabled={!recipientName.trim()||busy}>Find</button></div>
+      </label>
+      {recipient&&<div className="recipient-preview"><b>@{recipient.username}</b><span>Key fingerprint · v{recipient.keyVersion}</span><code>{recipient.fingerprint.match(/.{1,4}/g)?.join(" ")}</code><small>Confirm this fingerprint with the recipient before sending.</small></div>}
+      <label>Choose file<input type="file" onChange={e=>setFile(e.target.files?.[0]||null)} disabled={busy}/></label>
+      {file&&<p className="hint">{file.name} · {formatBytes(file.size)}</p>}
+      {busy&&<div className="progress-area"><div className="progress-track"><span style={{width:progress+"%"}}/></div><div className="progress-label"><span>{progress}% uploaded</span><span>{nextChunk} chunks verified</span></div></div>}
+      {paused&&file&&transferId&&fileKey
+        ? <button type="button" onClick={()=>startTransfer(true)}>Resume upload</button>
+        : <button type="button" disabled={!file||!recipient||busy} onClick={()=>startTransfer(false)}>Encrypt and send</button>}
+      {busy&&<button type="button" className="secondary" onClick={pauseUpload}>Pause after current chunk</button>}
+    </div>
+    <div className="workspace-section"><div className="section-title"><h3>Received files</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
+      {inbox.length===0?<p className="hint">Files sent to your Raven username will appear here.</p>:inbox.map(item=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>From @{item.sender_username} · {formatBytes(Number(item.declared_size_bytes))} · {item.state}</span><small>Key fingerprint: {item.sender_fingerprint?.slice(0,16)}…</small></div><button className="secondary compact" onClick={()=>receive(item)} disabled={item.state!=="ready"}>Download</button></div>)}
+    </div>
+    <div className="workspace-section"><div className="section-title"><h3>Sent files</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
+      {sent.length===0?<p className="hint">Your sent transfers will appear here.</p>:sent.map((item:any)=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>{formatBytes(Number(item.declared_size_bytes))} · {item.state}</span></div><span className="state-label">{item.state}</span></div>)}
+    </div>
+    {notice&&<p className="notice">{notice}</p>}
+    {error&&<p className="error">{error}</p>}
+    <p className="hint">This test deployment uses the configured storage driver. With local storage, a Render persistent disk is required; the free ephemeral filesystem is not suitable for keeping transfers.</p>
+  </section>;
+}
