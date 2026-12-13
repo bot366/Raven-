@@ -1,11 +1,19 @@
 import { pool, transaction } from "./db.js";
 import { deleteObject, listStoredObjects, storageDriver } from "./storage.js";
 
+async function queueExpiryNotifications(){
+  const audience="WITH audience AS ( SELECT id AS transfer_id,owner_user_id AS user_id FROM transfers UNION SELECT r.transfer_id,r.user_id FROM recipients r WHERE r.user_id IS NOT NULL AND r.revoked_at IS NULL ) INSERT INTO notifications(user_id,notification_type,payload) SELECT a.user_id,$1,jsonb_build_object('transferId',t.id,'fileName',t.file_name) FROM transfers t JOIN audience a ON a.transfer_id=t.id WHERE t.state='ready' AND t.expires_at<=$2::timestamptz AND t.expires_at>$3::timestamptz AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id=a.user_id AND n.notification_type=$1 AND n.payload->>'transferId'=t.id::text)";
+  await pool.query(audience,["transfer_expiring_12h",new Date(Date.now()+12*60*60*1000),new Date(Date.now()+60*60*1000)]);
+  await pool.query(audience,["transfer_expiring_1h",new Date(Date.now()+60*60*1000),new Date()]);
+}
+
+
 export async function runCleanupCycle(){
   await pool.query("UPDATE cleanup_jobs SET status='failed',run_after=now() WHERE status='running' AND created_at<now()-interval '15 minutes'");
   await pool.query(`UPDATE transfers SET state='expired',updated_at=now()
     WHERE (state='ready' AND expires_at<=now())
        OR (state='uploading' AND reservation_expires_at<=now())`);
+  await queueExpiryNotifications();
   await pool.query(`INSERT INTO cleanup_jobs(transfer_id,job_type,status)
     SELECT t.id,'delete_transfer','queued'
     FROM transfers t
