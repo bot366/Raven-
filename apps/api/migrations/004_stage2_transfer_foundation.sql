@@ -202,7 +202,7 @@ CREATE TRIGGER usage_records_no_update BEFORE UPDATE OR DELETE ON usage_records
 
 CREATE OR REPLACE FUNCTION raven_reject_audit_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-CREATE OR REPLACE FUNCTION raven_reject_audit_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
+  RAISE EXCEPTION 'admin_audit_logs is append-only';
 END;
 $$;
 DROP TRIGGER IF EXISTS admin_audit_logs_no_update ON admin_audit_logs;
