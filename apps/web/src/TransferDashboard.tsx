@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createTransferFileKey, encryptTransferChunk, decryptTransferChunk,
-  createRecipientEnvelope, openRecipientEnvelope, type KeyEnvelope
+  createRecipientEnvelope, openRecipientEnvelope, wrapTransferFileKey, unwrapTransferFileKey, type KeyEnvelope
 } from "./transfer-crypto";
 import type { PrivateBundle } from "./crypto";
+import { listCheckpoints, saveCheckpoint, deleteCheckpoint, type TransferCheckpoint } from "./transfer-checkpoints";
 
 const API=(import.meta as any).env.VITE_API_BASE_URL ?? ((import.meta as any).env.DEV ? "http://localhost:4000" : "");
 const CHUNK_SIZE=8*1024*1024;
@@ -32,7 +33,7 @@ async function api(path:string,body?:unknown,headers:Record<string,string>={}) {
 const bytes=(value:string)=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
 const formatBytes=(value:number)=>value<1024?value+" B":value<1024*1024?(value/1024).toFixed(1)+" KB":(value/1024/1024).toFixed(1)+" MB";
 
-export default function TransferDashboard({privateBundle}:{privateBundle:PrivateBundle}) {
+export default function TransferDashboard({privateBundle,userId}:{privateBundle:PrivateBundle;userId:string}) {
   const [recipientName,setRecipientName]=useState("");
   const [recipient,setRecipient]=useState<UserKey|null>(null);
   const [file,setFile]=useState<File|null>(null);
@@ -47,6 +48,8 @@ export default function TransferDashboard({privateBundle}:{privateBundle:Private
   const [inbox,setInbox]=useState<InboxItem[]>([]);
   const [sent,setSent]=useState<any[]>([]);
   const [usage,setUsage]=useState<{committedBytes:number;reservedBytes:number}>({committedBytes:0,reservedBytes:0});
+  const [checkpoints,setCheckpoints]=useState<TransferCheckpoint[]>([]);
+  const [activeCheckpoint,setActiveCheckpoint]=useState<TransferCheckpoint|null>(null);
   const pauseRef=useRef(false);
 
   const refresh=useCallback(async()=>{
@@ -58,7 +61,7 @@ export default function TransferDashboard({privateBundle}:{privateBundle:Private
     setUsage(used);
   },[]);
 
-  useEffect(()=>{refresh().catch(e=>setError(e.message));},[refresh]);
+  useEffect(()=>{refresh().catch(e=>setError(e.message));listCheckpoints(userId).then(setCheckpoints).catch(e=>setError("Local resume storage is unavailable: "+e.message));},[refresh,userId]);
 
   async function lookupRecipient(){
     setError("");setRecipient(null);
@@ -90,12 +93,18 @@ export default function TransferDashboard({privateBundle}:{privateBundle:Private
           senderEd25519PublicKey:identity.key.signingPublicKey
         });
         await api("/api/v1/transfers/"+id+"/recipient",{username:recipient.username,envelope});
+        const wrappedFileKey=await wrapTransferFileKey(key,privateBundle.x25519PrivateKey,id);
+        const checkpoint:TransferCheckpoint={transferId:id,ownerUserId:userId,fileName:file.name,fileSize:file.size,lastModified:file.lastModified,contentType:file.type||"application/octet-stream",recipientUsername:recipient.username,wrappedFileKey,createdAt:Date.now()};
+        await saveCheckpoint(checkpoint);
+        setCheckpoints(v=>[...v.filter(x=>x.transferId!==id),checkpoint]);
+        setActiveCheckpoint(checkpoint);
         setTransferId(id);setFileKey(key);setNextChunk(0);setProgress(0);
-        await uploadChunks(id,key,file,0);
+        await uploadChunks(id,key,file,0,checkpoint);
       }catch(e){setError((e as Error).message);setBusy(false);}
     }else if(transferId&&fileKey){
       setError("");setBusy(true);setPaused(false);pauseRef.current=false;
-      await uploadChunks(transferId,fileKey,file,nextChunk);
+      if(!activeCheckpoint)throw new Error("The local resume checkpoint is missing. Start a new transfer.");
+      await uploadChunks(transferId,fileKey,file,nextChunk,activeCheckpoint);
     }
   }
 
