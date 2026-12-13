@@ -1,5 +1,6 @@
 import EncryptionSetup from "./EncryptionSetup";
 import TransferDashboard from "./TransferDashboard";
+import AdminDashboard from "./AdminDashboard";
 import type { PrivateBundle } from "./crypto";
 import { useCallback, useEffect, useState } from "react";
 
@@ -109,6 +110,7 @@ export default function App() {
             </div>
             <EncryptionSetup onUnlocked={handleEncryptionUnlock} />
             {privateBundle && <TransferDashboard privateBundle={privateBundle} userId={user.id} />}
+            {(user.role === "super_admin" || user.role === "support_admin") && <AdminDashboard role={user.role} />}
             <div className="notice">Your account session is managed by Raven. Losing access to Google will not immediately end an existing Raven session.</div>
             <button className="secondary" onClick={logout}>Sign out</button>
           </>
