@@ -171,6 +171,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
           const total=await db.query("SELECT COALESCE(sum(ciphertext_size_bytes),0)::bigint AS n FROM transfer_chunks WHERE transfer_id=$1",[id.data]);
           const bytes=Number(total.rows[0].n);
           await db.query("UPDATE transfers SET state='ready',encrypted_size_bytes=$2,completed_at=now(),expires_at=now()+interval '24 hours',updated_at=now() WHERE id=$1",[id.data,bytes]);
+          await db.query("UPDATE recipients SET expires_at=now()+interval '24 hours' WHERE transfer_id=$1",[id.data]);
           await db.query("UPDATE usage_accounts SET reserved_bytes=reserved_bytes-$2,committed_bytes=committed_bytes+$3,updated_at=now() WHERE user_id=$1",[owner,Number(row.reservation_bytes),bytes]);
           await db.query("INSERT INTO usage_records(user_id,transfer_id,operation,bytes,idempotency_key) VALUES($1,$2,'commit',$3,$4),($1,$2,'release_reservation',$5,$6)",[owner,id.data,bytes,`transfer:${id.data}:commit`,Number(row.reservation_bytes),`transfer:${id.data}:reservation-release`]);
           ready=true;
