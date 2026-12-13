@@ -1,5 +1,9 @@
 BEGIN;
 
+ALTER TABLE auth_tokens DROP CONSTRAINT IF EXISTS auth_tokens_purpose_check;
+ALTER TABLE auth_tokens ADD CONSTRAINT auth_tokens_purpose_check
+  CHECK (purpose IN ('invite','email_verification','password_reset','admin_bootstrap','key_wrapper_update'));
+
 -- Stage 2: durable metadata, recipient, chunk-attempt, quota and cleanup foundation.
 CREATE TABLE IF NOT EXISTS trusted_keys (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
