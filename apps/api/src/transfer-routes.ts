@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { pool, transaction } from "./db.js";
 import { assertStorageConfigured, createUploadUrl, createDownloadUrl, verifyAndPromote } from "./storage.js";
@@ -25,19 +25,28 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
   const auth={preHandler:options.authenticate as any};
 
   app.post("/api/v1/transfers",auth,async(request,reply)=>{
+    try{assertStorageConfigured();}catch{return reply.code(503).send({error:"storage_not_configured",message:"Raven storage is not configured yet."});}
     const parsed=createSchema.safeParse(request.body);
     if(!parsed.success)return reply.code(400).send({error:"invalid_transfer",message:"Check the file name and size. V1 supports files up to 500 MB."});
     const owner=options.getUserId(request),{fileName,sizeBytes,contentType}=parsed.data;
+    const idempotency=request.headers["idempotency-key"];
+    if(typeof idempotency!=="string"||idempotency.length<16||idempotency.length>128)return reply.code(400).send({error:"idempotency_key_required",message:"Send a unique Idempotency-Key header for this transfer request."});
+    const fingerprint=createHash("sha256").update(JSON.stringify({fileName,sizeBytes,contentType})).digest("hex");
     const count=Math.ceil(sizeBytes/CHUNK_SIZE),reserve=sizeBytes+count*16;
     try{
       const transfer=await transaction(async db=>{
+        const prior=await db.query("SELECT id,state,chunk_count,created_at,request_fingerprint FROM transfers WHERE owner_user_id=$1 AND idempotency_key=$2",[owner,idempotency]);
+        if(prior.rowCount){
+          if(prior.rows[0].request_fingerprint!==fingerprint)throw new Error("IDEMPOTENCY_CONFLICT");
+          return {...prior.rows[0],replayed:true};
+        }
         await db.query("INSERT INTO usage_accounts(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING",[owner]);
         const q=await db.query("SELECT a.committed_bytes,a.reserved_bytes,p.active_storage_bytes,p.max_file_bytes FROM usage_accounts a JOIN users u ON u.id=a.user_id JOIN plans p ON p.id=u.plan_id WHERE a.user_id=$1 FOR UPDATE OF a",[owner]);
         if(!q.rowCount)throw new Error("ACCOUNT_MISSING");
         const usage=q.rows[0];
         if(sizeBytes>Number(usage.max_file_bytes))throw new Error("FILE_LIMIT");
         if(Number(usage.committed_bytes)+Number(usage.reserved_bytes)+reserve>Number(usage.active_storage_bytes))throw new Error("QUOTA_LIMIT");
-        const t=await db.query("INSERT INTO transfers(owner_user_id,state,file_name,declared_size_bytes,chunk_size_bytes,chunk_count,content_type,reservation_bytes,reservation_expires_at) VALUES($1,'uploading',$2,$3,$4,$5,$6,$7,now()+interval '24 hours') RETURNING id,state,chunk_count,created_at",[owner,fileName,sizeBytes,CHUNK_SIZE,count,contentType,reserve]);
+        const t=await db.query("INSERT INTO transfers(owner_user_id,state,file_name,declared_size_bytes,chunk_size_bytes,chunk_count,content_type,reservation_bytes,reservation_expires_at,idempotency_key,request_fingerprint) VALUES($1,'uploading',$2,$3,$4,$5,$6,$7,now()+interval '24 hours',$8,$9) RETURNING id,state,chunk_count,created_at",[owner,fileName,sizeBytes,CHUNK_SIZE,count,contentType,reserve,idempotency,fingerprint]);
         for(let i=0;i<count;i++){
           const plain=Math.min(CHUNK_SIZE,sizeBytes-i*CHUNK_SIZE);
           await db.query("INSERT INTO transfer_chunks(transfer_id,chunk_index,plaintext_size_bytes) VALUES($1,$2,$3)",[t.rows[0].id,i,plain]);
@@ -46,9 +55,10 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
         await db.query("INSERT INTO usage_records(user_id,transfer_id,operation,bytes,idempotency_key) VALUES($1,$2,'reserve',$3,$4)",[owner,t.rows[0].id,reserve,`transfer:${t.rows[0].id}:reserve`]);
         return t.rows[0];
       });
-      return reply.code(201).send({transferId:transfer.id,state:transfer.state,chunkSize:CHUNK_SIZE,chunkCount:transfer.chunk_count,createdAt:transfer.created_at});
+      return reply.code(transfer.replayed?200:201).send({transferId:transfer.id,state:transfer.state,chunkSize:CHUNK_SIZE,chunkCount:transfer.chunk_count,createdAt:transfer.created_at,replayed:!!transfer.replayed});
     }catch(error){
       const code=(error as Error).message;
+      if(code==="IDEMPOTENCY_CONFLICT")return reply.code(409).send({error:"idempotency_conflict",message:"That Idempotency-Key was already used with different transfer details."});
       if(code==="FILE_LIMIT")return reply.code(413).send({error:"file_too_large",message:"This file exceeds your plan limit."});
       if(code==="QUOTA_LIMIT")return reply.code(409).send({error:"quota_exceeded",message:"There is not enough available storage quota."});
       if(code==="ACCOUNT_MISSING")return reply.code(404).send({error:"account_not_found",message:"Account not found."});
@@ -66,14 +76,23 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     const id=z.string().uuid().safeParse(params.transferId),index=z.coerce.number().int().min(0).safeParse(params.index);
     if(!id.success||!index.success)return reply.code(400).send({error:"invalid_chunk",message:"Invalid transfer or chunk identifier."});
     try{assertStorageConfigured();}catch{return reply.code(503).send({error:"storage_not_configured",message:"Raven storage is not configured yet."});}
+    const idempotency=request.headers["idempotency-key"];
+    if(typeof idempotency!=="string"||idempotency.length<16||idempotency.length>128)return reply.code(400).send({error:"idempotency_key_required",message:"Send an Idempotency-Key header for this upload attempt."});
     const attemptId=randomUUID(),key=`raven/transfers/${id.data}/chunks/${index.data}/attempts/${attemptId}`;
     try{
       const record=await transaction(async db=>{
+        const prior=await db.query("SELECT id,object_key,expected_size_bytes,upload_expires_at,state FROM chunk_upload_attempts WHERE transfer_id=$1 AND chunk_index=$2 AND idempotency_key=$3",[id.data,index.data,idempotency]);
+        if(prior.rowCount){
+          if(prior.rows[0].state!=="issued"||new Date(prior.rows[0].upload_expires_at).getTime()<Date.now())throw new Error("ATTEMPT_EXPIRED");
+          const meta=await db.query("SELECT content_type FROM transfers WHERE id=$1 AND owner_user_id=$2",[id.data,options.getUserId(request)]);
+          if(!meta.rowCount)throw new Error("NOT_FOUND");
+          return {...prior.rows[0],contentType:meta.rows[0].content_type};
+        }
         const c=await db.query("SELECT c.plaintext_size_bytes,c.state,t.state AS transfer_state,t.content_type FROM transfer_chunks c JOIN transfers t ON t.id=c.transfer_id WHERE c.transfer_id=$1 AND c.chunk_index=$2 AND t.owner_user_id=$3 FOR UPDATE OF c,t",[id.data,index.data,options.getUserId(request)]);
         if(!c.rowCount)throw new Error("NOT_FOUND");
         if(c.rows[0].transfer_state!=="uploading"||c.rows[0].state==="verified")throw new Error("NOT_UPLOADABLE");
         const size=Number(c.rows[0].plaintext_size_bytes)+16;
-        const a=await db.query("INSERT INTO chunk_upload_attempts(id,transfer_id,chunk_index,object_key,expected_size_bytes,upload_expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '5 minutes') RETURNING id,expected_size_bytes,upload_expires_at",[attemptId,id.data,index.data,key,size]);
+        const a=await db.query("INSERT INTO chunk_upload_attempts(id,transfer_id,chunk_index,object_key,idempotency_key,expected_size_bytes,upload_expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes') RETURNING id,expected_size_bytes,upload_expires_at",[attemptId,id.data,index.data,key,idempotency,size]);
         return {...a.rows[0],contentType:c.rows[0].content_type};
       });
       const uploadUrl=await createUploadUrl(key,record.contentType,300);
