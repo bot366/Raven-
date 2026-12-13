@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS transfer_chunks (
   plaintext_size_bytes integer NOT NULL CHECK (plaintext_size_bytes > 0),
   ciphertext_size_bytes integer CHECK (ciphertext_size_bytes > 0),
   ciphertext_sha256 char(64),
+  nonce text,
   accepted_object_key text UNIQUE,
   state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','verified','failed')),
   verified_at timestamptz,
