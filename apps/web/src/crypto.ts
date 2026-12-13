@@ -176,3 +176,9 @@ export async function createPasswordWrapper(bundle: PrivateBundle, password: str
   const key = await passwordKey(password, salt);
   return encryptBundle(bundle, key, "password", salt, "Argon2id", ARGON2);
 }
+
+export function signWrapperUpdateChallenge(bundle: PrivateBundle, challenge: string): string {
+  if (bundle.version !== 1 || !challenge) throw new Error("Invalid key-wrapper update challenge.");
+  const signature = ed25519.sign(encoder.encode(`RAVEN-KEY-WRAPPER-UPDATE-v1\\n${challenge}`), fromBase64(bundle.ed25519PrivateKey));
+  return toBase64(signature);
+}
