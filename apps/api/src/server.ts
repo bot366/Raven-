@@ -339,9 +339,9 @@ export function buildServer() {
     const recoveryNonce = encodedBytes(data.recoveryWrapper.nonce);
     const recoveryCiphertext = encodedBytes(data.recoveryWrapper.ciphertext);
     const expectedFingerprint = createHash("sha256").update(Buffer.concat([
-      Buffer.from("RAVEN-IDENTITY-FINGERPRINT-v1\\0X25519\\0"),
+      Buffer.from("RAVEN-IDENTITY-FINGERPRINT-v1\0X25519\0"),
       agreement,
-      Buffer.from("\\0Ed25519\\0"),
+      Buffer.from("\0Ed25519\0"),
       signing
     ])).digest("hex");
     const passwordKdf = data.passwordWrapper.kdfParameters;
