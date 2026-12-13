@@ -26,3 +26,21 @@ button:disabled{opacity:.6;cursor:wait}
 .details{display:grid;grid-template-columns:1fr 2fr;gap:12px;margin:24px 0;color:#aab8cc;font-size:13px;overflow-wrap:anywhere}
 .details b{color:#eef2f8}
 footer{color:#75859d;font-size:11px;line-height:1.6;text-align:center;margin:22px 8px}
+
+
+.shell{max-width:680px}
+.crypto-card{margin-top:24px;padding:22px;border:1px solid #344964;border-radius:16px;background:#111d2e}
+.crypto-card h2{font-size:21px;letter-spacing:-.025em;margin:8px 0}
+.crypto-card form{margin-top:18px}
+.crypto-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.status-dot{width:10px;height:10px;border-radius:50%;background:#65d6a2;box-shadow:0 0 0 5px #65d6a21a}
+.recovery-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:20px 0}
+.recovery-word{display:flex;gap:9px;align-items:center;padding:10px;background:#1b2a40;border:1px solid #31445f;border-radius:8px;min-width:0}
+.recovery-word span{font-size:10px;color:#8293aa}
+.recovery-word b{font-size:13px;overflow-wrap:anywhere}
+textarea{width:100%;resize:vertical;border:1px solid #3a4b65;border-radius:10px;background:#101a2a;color:white;padding:13px 14px;font:inherit;font-size:14px;outline:none}
+textarea:focus{border-color:#9bb9ec;box-shadow:0 0 0 3px #9bb9ec22}
+.fingerprint{display:grid;gap:8px;padding:14px;margin:20px 0;background:#1b2a40;border-radius:10px}
+.fingerprint span{font-size:11px;color:#9eacc0}
+.fingerprint code{font-size:12px;line-height:1.7;overflow-wrap:anywhere;color:#d9e6fa}
+@media(max-width:520px){.recovery-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.crypto-card{padding:16px}}

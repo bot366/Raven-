@@ -1,0 +1,218 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  createEncryptionIdentity,
+  unlockWithPassword,
+  unlockWithRecoveryPhrase,
+  verifyPrivateBundle,
+  type KeyWrapper,
+  type PrivateBundle
+} from "./crypto";
+
+const API = (import.meta as any).env.VITE_API_BASE_URL || "http://localhost:4000";
+
+type KeyRecord = {
+  keyVersion: number;
+  keyAgreementPublicKey: string;
+  signingPublicKey: string;
+  fingerprint: string;
+};
+type KeyResponse = {
+  hasEncryptionKey: boolean;
+  key: KeyRecord | null;
+  wrappers: { password?: KeyWrapper; recovery?: KeyWrapper } | null;
+};
+
+async function api(path: string, body?: unknown) {
+  const response = await fetch(API + path, {
+    method: body === undefined ? "GET" : "POST",
+    credentials: "include",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || "The request could not be completed.");
+  return data;
+}
+
+function normalizePhrase(value: string) {
+  return value.trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+}
+
+export default function EncryptionSetup() {
+  const [record, setRecord] = useState<KeyResponse | null>(null);
+  const [phase, setPhase] = useState<"loading" | "setup" | "confirm" | "unlock" | "ready">("loading");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [recoveryPhrase, setRecoveryPhrase] = useState("");
+  const [phraseConfirmation, setPhraseConfirmation] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [pending, setPending] = useState<Awaited<ReturnType<typeof createEncryptionIdentity>> | null>(null);
+  const [privateBundle, setPrivateBundle] = useState<PrivateBundle | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api("/api/v1/keys/me")
+      .then((data: KeyResponse) => {
+        setRecord(data);
+        setPhase(data.hasEncryptionKey ? "unlock" : "setup");
+      })
+      .catch(failure => {
+        setError(failure instanceof Error ? failure.message : "Could not check encryption setup.");
+        setPhase("setup");
+      });
+  }, []);
+
+  const words = useMemo(() => pending?.recoveryPhrase.split(" ") ?? [], [pending]);
+
+  async function beginSetup(event: React.FormEvent) {
+    event.preventDefault();
+    setError("");
+    if (password.length < 12) return setError("Your encryption password must be at least 12 characters.");
+    if (password !== confirmPassword) return setError("The two passwords do not match.");
+    setBusy(true);
+    try {
+      const generated = await createEncryptionIdentity(password);
+      setPending(generated);
+      setPhase("confirm");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create your encryption identity.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finishSetup(event: React.FormEvent) {
+    event.preventDefault();
+    if (!pending) return;
+    setError("");
+    if (normalizePhrase(phraseConfirmation) !== normalizePhrase(pending.recoveryPhrase)) {
+      return setError("The recovery phrase does not match. Check all 12 words in the correct order.");
+    }
+    setBusy(true);
+    try {
+      await api("/api/v1/keys/setup", pending.payload);
+      const next: KeyResponse = {
+        hasEncryptionKey: true,
+        key: {
+          keyVersion: pending.payload.keyVersion,
+          keyAgreementPublicKey: pending.payload.keyAgreementPublicKey,
+          signingPublicKey: pending.payload.signingPublicKey,
+          fingerprint: pending.payload.fingerprint
+        },
+        wrappers: {
+          password: pending.payload.passwordWrapper,
+          recovery: pending.payload.recoveryWrapper
+        }
+      };
+      setRecord(next);
+      setPrivateBundle(pending.privateBundle);
+      setPending(null);
+      setPassword("");
+      setConfirmPassword("");
+      setPhase("ready");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not save your encryption identity.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function unlock(event: React.FormEvent) {
+    event.preventDefault();
+    if (!record?.key || !record.wrappers) return;
+    setBusy(true);
+    setError("");
+    try {
+      const wrapper = useRecovery ? record.wrappers.recovery : record.wrappers.password;
+      if (!wrapper) throw new Error("The requested recovery wrapper is not available.");
+      const bundle = useRecovery
+        ? await unlockWithRecoveryPhrase(recoveryPhrase, wrapper)
+        : await unlockWithPassword(password, wrapper);
+      verifyPrivateBundle(bundle, record.key.keyAgreementPublicKey, record.key.signingPublicKey);
+      setPrivateBundle(bundle);
+      setPassword("");
+      setRecoveryPhrase("");
+      setPhase("ready");
+    } catch {
+      setError("Could not unlock this encryption identity. Check your password or recovery phrase.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (phase === "loading") return <section className="crypto-card"><p className="muted">Checking your encryption identity…</p></section>;
+
+  if (phase === "setup") return (
+    <section className="crypto-card">
+      <p className="eyebrow">STAGE 1B · ENCRYPTION SETUP</p>
+      <h2>Protect your files with your own keys.</h2>
+      <p className="muted">This password is separate from Google. Raven uses it only in your browser to unlock your private encryption keys.</p>
+      <form onSubmit={beginSetup}>
+        <label>Encryption password
+          <input type="password" autoComplete="new-password" minLength={12} value={password} onChange={event => setPassword(event.target.value)} required />
+        </label>
+        <label>Confirm encryption password
+          <input type="password" autoComplete="new-password" minLength={12} value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required />
+        </label>
+        <p className="hint">Use at least 12 characters. This is not your Google password.</p>
+        <button disabled={busy}>{busy ? "Creating keys…" : "Create encryption identity"}</button>
+      </form>
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+
+  if (phase === "confirm" && pending) return (
+    <section className="crypto-card">
+      <p className="eyebrow">SAVE YOUR RECOVERY PHRASE</p>
+      <h2>This is your only recovery copy.</h2>
+      <p className="muted">Write these 12 words down in order and keep them somewhere private and secure. Raven does not receive or store this phrase. Anyone who has it may be able to unlock your encryption identity.</p>
+      <div className="recovery-grid">
+        {words.map((word, index) => <div className="recovery-word" key={index}><span>{index + 1}</span><b>{word}</b></div>)}
+      </div>
+      <form onSubmit={finishSetup}>
+        <label>Confirm your 12-word phrase
+          <textarea rows={3} value={phraseConfirmation} onChange={event => setPhraseConfirmation(event.target.value)} placeholder="Type all 12 words in order" required />
+        </label>
+        <p className="hint">Setup will finish only after the phrase is confirmed.</p>
+        <button disabled={busy}>{busy ? "Securing your keys…" : "I have saved my recovery phrase"}</button>
+      </form>
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+
+  if (phase === "unlock" && record?.key) return (
+    <section className="crypto-card">
+      <p className="eyebrow">ENCRYPTION LOCKED</p>
+      <h2>Unlock your Raven keys.</h2>
+      <p className="muted">Your private keys are encrypted. They are unlocked locally and are not sent to Raven.</p>
+      <form onSubmit={unlock}>
+        {useRecovery ? (
+          <label>12-word recovery phrase
+            <textarea rows={3} value={recoveryPhrase} onChange={event => setRecoveryPhrase(event.target.value)} placeholder="Enter your 12 words in order" required />
+          </label>
+        ) : (
+          <label>Encryption password
+            <input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
+          </label>
+        )}
+        <button disabled={busy}>{busy ? "Unlocking…" : "Unlock encryption"}</button>
+      </form>
+      <button className="link" type="button" onClick={() => { setUseRecovery(!useRecovery); setError(""); }}>Use {useRecovery ? "encryption password" : "recovery phrase"} instead</button>
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+
+  return (
+    <section className="crypto-card">
+      <div className="crypto-heading">
+        <div><p className="eyebrow">ENCRYPTION READY</p><h2>Your private keys are unlocked.</h2></div>
+        <span className="status-dot" aria-label="Unlocked" />
+      </div>
+      <p className="muted">Your encryption identity is active in this browser tab. Lock it when you finish. Closing or refreshing the tab will require another unlock.</p>
+      {record?.key && <div className="fingerprint"><span>Key fingerprint · v{record.key.keyVersion}</span><code>{record.key.fingerprint.match(/.{1,4}/g)?.join(" ")}</code></div>}
+      <button className="secondary" onClick={() => { setPrivateBundle(null); setPhase("unlock"); setError(""); }}>Lock encryption</button>
+      {!privateBundle && <p className="hint">Your keys are locked.</p>}
+    </section>
+  );
+}
