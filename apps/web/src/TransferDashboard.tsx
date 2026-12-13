@@ -75,6 +75,9 @@ export default function TransferDashboard({privateBundle}:{privateBundle:Private
     if(!resume){
       setError("");setNotice("");setBusy(true);setPaused(false);pauseRef.current=false;
       try{
+        const accepted=window.confirm("Recipient key verification\n\nRecipient: @"+recipient.username+"\nFingerprint:\n"+recipient.fingerprint.match(/.{1,4}/g)?.join(" ")+"\n\nOnly continue if you have verified this fingerprint with the recipient through a trusted channel.");
+        if(!accepted){setBusy(false);return;}
+        await api("/api/v1/trusted-keys",{userId:recipient.userId,keyVersion:recipient.keyVersion,fingerprint:recipient.fingerprint});
         const created=await api("/api/v1/transfers",{fileName:file.name,sizeBytes:file.size,contentType:file.type||"application/octet-stream"},{"Idempotency-Key":crypto.randomUUID()});
         const id=created.transferId as string;
         const key=createTransferFileKey();
