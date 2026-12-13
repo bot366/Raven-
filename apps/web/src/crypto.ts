@@ -42,6 +42,7 @@ const toBase64 = (bytes: Uint8Array) => {
 };
 const fromBase64 = (value: string) => Uint8Array.from(atob(value), char => char.charCodeAt(0));
 const randomBytes = (length: number) => crypto.getRandomValues(new Uint8Array(length));
+const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer => { const copy = new Uint8Array(bytes.length); copy.set(bytes); return copy.buffer; };
 const concat = (...parts: Uint8Array[]) => {
   const result = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let offset = 0;
@@ -63,9 +64,9 @@ async function passwordKey(password: string, salt: Uint8Array) {
 
 async function recoveryKey(mnemonic: string, salt: Uint8Array) {
   const seed = await mnemonicToSeed(mnemonic);
-  const material = await crypto.subtle.importKey("raw", seed, "HKDF", false, ["deriveBits"]);
+  const material = await crypto.subtle.importKey("raw", toArrayBuffer(seed), "HKDF", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
-    { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("RAVEN-RECOVERY-WRAPPER-v1") },
+    { name: "HKDF", hash: "SHA-256", salt: toArrayBuffer(salt), info: toArrayBuffer(encoder.encode("RAVEN-RECOVERY-WRAPPER-v1")) },
     material,
     256
   );
@@ -75,8 +76,8 @@ async function recoveryKey(mnemonic: string, salt: Uint8Array) {
 async function encryptBundle(bundle: PrivateBundle, keyBytes: Uint8Array, wrapperType: "password" | "recovery", salt: Uint8Array, kdfAlgorithm: KeyWrapper["kdfAlgorithm"], kdfParameters: KeyWrapper["kdfParameters"]): Promise<KeyWrapper> {
   const nonce = randomBytes(12);
   const aad = encoder.encode(`RAVEN-PRIVATE-KEY-WRAPPER:v${FORMAT_VERSION}:${wrapperType}`);
-  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aad, tagLength: 128 }, key, encoder.encode(JSON.stringify(bundle)));
+  const key = await crypto.subtle.importKey("raw", toArrayBuffer(keyBytes), "AES-GCM", false, ["encrypt"]);
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(aad), tagLength: 128 }, key, toArrayBuffer(encoder.encode(JSON.stringify(bundle))));
   return {
     formatVersion: FORMAT_VERSION,
     kdfAlgorithm,
@@ -92,10 +93,10 @@ async function decryptBundle(wrapper: KeyWrapper, keyBytes: Uint8Array, wrapperT
   const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"]);
   const plaintext = await crypto.subtle.decrypt({
     name: "AES-GCM",
-    iv: fromBase64(wrapper.nonce),
-    additionalData: encoder.encode(`RAVEN-PRIVATE-KEY-WRAPPER:v${FORMAT_VERSION}:${wrapperType}`),
+    iv: toArrayBuffer(fromBase64(wrapper.nonce)),
+    additionalData: toArrayBuffer(encoder.encode(`RAVEN-PRIVATE-KEY-WRAPPER:v${FORMAT_VERSION}:${wrapperType}`)),
     tagLength: 128
-  }, key, fromBase64(wrapper.ciphertext));
+  }, key, toArrayBuffer(fromBase64(wrapper.ciphertext)));
   return JSON.parse(new TextDecoder().decode(plaintext)) as PrivateBundle;
 }
 
