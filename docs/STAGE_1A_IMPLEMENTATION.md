@@ -1,46 +1,46 @@
-# Stage 1a — Authentication implementation
+# Stage 1a — Google account authentication and username onboarding
 
-## Implemented in this branch
-- React + TypeScript web workspace and Fastify + TypeScript API workspace.
-- PostgreSQL migration for plans, users, sessions, auth_tokens and administrator audit logs.
-- Invite-only registration with invitation-email matching and single-use invite tokens.
-- Email verification with single-use hashed tokens.
-- Argon2id account password hashing and password policy.
-- Login, logout, logout-all and opaque server-side sessions.
-- Opaque server-side sessions; Secure and HttpOnly cookies; SameSite=Lax locally and SameSite=None+Secure in production for cross-origin frontend/API deployments; cookie clearing uses matching SameSite settings; exact-origin checks for unsafe requests; credentialed CORS.
-- Password reset for account authentication only; it does not recover or modify E2EE keys.
-- First Super Administrator bootstrap, restricted to the configured email and environment secret, with password chosen through a one-time emailed setup link. Bootstrap retries are serialized with a PostgreSQL advisory lock, invalidate older setup links, and refuse to send a pending setup link if its account email differs from the currently configured administrator email.
-- Super Administrator invitation endpoint and audit record.
-- Global and route-specific rate limits (currently in-memory per API process; multi-instance production deployments need a shared rate-limit store or edge-level enforcement). Fastify proxy trust is disabled unless TRUST_PROXY is set to a specific trusted proxy IP, subnet or named range; configure it for the actual hosting proxy, never blindly trust arbitrary forwarded headers.
-- Minimal account UI and CI workflow.
+## Current implementation on raven-v1-google-registration
+- React + TypeScript web workspace and Fastify + TypeScript API.
+- Google OpenID Connect sign-in and open self-service registration.
+- Authorization Code flow with PKCE (S256), state and nonce validation.
+- Google ID tokens are verified server-side; Raven accepts only verified Google email claims.
+- New users receive a Raven account and free plan automatically.
+- Existing accounts with the same verified email can be linked to the Google identity; a conflicting already-linked Google identity is rejected.
+- After Google authentication, users choose a unique Raven username (3–24 letters, numbers, underscores or hyphens).
+- Server-managed opaque sessions with Secure/HttpOnly cookies, idle expiry, logout and logout-all.
+- Google is used only at sign-in. Raven sessions are not tied to a continuing Google access token, so loss of Google access does not immediately terminate an already active Raven session.
+- Configured first Super Administrator is promoted when the Google-verified email matches RAVEN_ADMIN_EMAIL.
+- CI migration, build and integration checks updated for Google sign-in and username onboarding.
+
+## Account recovery boundary
+An existing Raven session continues independently of Google. When that session expires or is revoked, the user must authenticate again. A separate recovery/sign-in method for users who permanently lose their Google account is not implemented yet and must be designed before production. Encryption recovery is separate again: a Google account or Raven session cannot decrypt files without the user's encryption recovery material.
+
+## Google OAuth setup
+See [Google OAuth setup](GOOGLE_OAUTH_SETUP.md). Google client credentials are operator configuration; they are not committed. The redirect URI must exactly match the URI registered in Google Cloud Console.
+
+## Database
+Apply both migrations, in order, to a disposable local PostgreSQL database:
+1. `apps/api/migrations/001_stage1a.sql`
+2. `apps/api/migrations/002_google_registration.sql`
+
+The second migration adds the Google subject, unique Raven username and onboarding completion timestamp, and permits a null password hash for Google-authenticated accounts. It does not delete legacy account rows.
 
 ## Explicitly outside Stage 1a
-No browser keypair generation, encryption unlock, recovery phrase, key wrapping, public-key registration, fingerprints or file encryption are implemented here. Those remain Stage 1b and require separate approval.
+No browser keypair generation, encryption unlock, recovery phrase, key wrapping, public-key registration, fingerprints or file encryption are implemented. Those remain Stage 1b and require a separate approval checkpoint.
 
 ## Local setup
 1. Install Node.js 22+ and PostgreSQL 14+.
-2. Copy the root .env.example to .env and configure DATABASE_URL.
-3. Run npm install.
-4. Apply the migration to a disposable local database using psql and apps/api/migrations/001_stage1a.sql.
-5. Start the API with npm run dev.
-6. Start the frontend with npm run dev:web. Set VITE_API_BASE_URL=http://localhost:4000 in the web build environment.
+2. Copy the root .env.example to .env.
+3. Set DATABASE_URL and the Google OAuth values described in GOOGLE_OAUTH_SETUP.md.
+4. Run npm install.
+5. Apply both migrations in order to a disposable database.
+6. Run npm run dev for the API and npm run dev:web for the frontend.
 
-## Email configuration
-Real email delivery requires RESEND_API_KEY and a verified sender domain configured through MAIL_FROM. In development, if no key is set, the API logs a preview email containing the verification/setup link. Production fails closed when email delivery is not configured. Until a verified sending domain exists, test flows with the provider test inbox.
-
-## Initial administrator
-Set RAVEN_ADMIN_EMAIL to the intended administrator mailbox and RAVEN_ADMIN_BOOTSTRAP_SECRET to a high-entropy random secret in the API environment. Configure TRUST_PROXY with the actual trusted proxy IP/subnet or provider-documented trusted range. Leave it blank when directly exposed without a trusted proxy. Never commit either value. Call POST /api/v1/admin/bootstrap with the secret in the JSON body. The service emails a one-time setup link; the administrator chooses their own password in the browser. Bootstrap can issue a replacement link if delivery fails.
-
-## Review notes
-- Code review identified and corrected an administrator-bootstrap race: concurrent bootstrap attempts are serialized, older pending setup tokens are invalidated, and a changed configured administrator email cannot receive a setup link for a different pending account.
-- Session-cookie clearing now uses the same SameSite policy as cookie creation.
-- CI must pass again on the reviewed commit before this branch is considered review-ready.
-
-## Acceptance checks still required before Stage 1a can close
-- CI runs dependency audit, TypeScript frontend/backend builds, a PostgreSQL 16 migration, the end-to-end authentication flow, and email-template tests. CI uses development previews and does not prove external delivery.
-- Apply migration to disposable PostgreSQL and inspect resulting schema.
-- Exercise bootstrap, invitation, registration, email verification, login, session expiry, logout-all, password reset, origin rejection and rate limits.
-- Verify real email delivery using the provider test inbox; CI uses development email previews and does not prove external delivery. Later test real delivery after sender-domain verification.
-- Run dependency/security audits and inspect behavior behind the selected reverse proxy.
-- Automated coverage checks invitation email binding/reuse, verification-token replacement/reuse, password-reset-token replacement, and the end-to-end authentication flow. Continue reviewing concurrency and rate-limit behavior. Bootstrap and invitation flows can safely retry after delivery failures.
+## Remaining acceptance checks
+- Configure a real Google OAuth client and verify the callback on localhost.
+- Manually test new registration, username selection, existing-account linking, username collision, logout, session expiry and logout-all.
+- Test behind the selected reverse proxy and verify production cookie behavior.
+- Add a separate non-Google account recovery method before claiming users can recover an account after permanently losing Google access.
+- Rate limiting is currently in-memory per API process; multi-instance production requires a shared store or edge-level enforcement.
 - Do not deploy, run production migrations or merge to main without explicit approval.
