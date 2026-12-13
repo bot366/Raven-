@@ -1,3 +1,4 @@
+import EncryptionSetup from "./EncryptionSetup";
 import { useEffect, useState } from "react";
 
 const API = (import.meta as any).env.VITE_API_BASE_URL || "http://localhost:4000";
@@ -102,6 +103,7 @@ export default function App() {
               <span>Account type</span><b>{user.role === "super_admin" ? "Super Administrator" : "Standard account"}</b>
               <span>Plan</span><b>{user.planId}</b>
             </div>
+            <EncryptionSetup />
             <div className="notice">Your account session is managed by Raven. Losing access to Google will not immediately end an existing Raven session.</div>
             <button className="secondary" onClick={logout}>Sign out</button>
           </>
