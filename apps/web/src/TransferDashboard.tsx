@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createTransferFileKey, encryptTransferChunk, decryptTransferChunk,
-  createRecipientEnvelope, openRecipientEnvelope, wrapTransferFileKey, unwrapTransferFileKey, type KeyEnvelope
+  createRecipientEnvelope, openRecipientEnvelope, wrapTransferFileKey, unwrapTransferFileKey, createGuestRecipientKeys, createGuestAccessToken, type KeyEnvelope
 } from "./transfer-crypto";
 import type { PrivateBundle } from "./crypto";
 import { listCheckpoints, saveCheckpoint, deleteCheckpoint, type TransferCheckpoint } from "./transfer-checkpoints";
@@ -35,7 +35,10 @@ const bytes=(value:string)=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
 const formatBytes=(value:number)=>value<1024?value+" B":value<1024*1024?(value/1024).toFixed(1)+" KB":(value/1024/1024).toFixed(1)+" MB";
 
 export default function TransferDashboard({privateBundle,userId}:{privateBundle:PrivateBundle;userId:string}) {
+  const [recipientMode,setRecipientMode]=useState<"registered"|"guest">("registered");
   const [recipientName,setRecipientName]=useState("");
+  const [guestLink,setGuestLink]=useState("");
+  const [guestSecret,setGuestSecret]=useState("");
   const [recipient,setRecipient]=useState<UserKey|null>(null);
   const [file,setFile]=useState<File|null>(null);
   const [busy,setBusy]=useState(false);
@@ -76,28 +79,42 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
 
   async function startTransfer(resume=false){
     if(!file)return;
-    if(!recipient)return setError("Look up and confirm a Raven recipient first.");
+    if(recipientMode==="registered"&&!recipient&&!resume)return setError("Look up a Raven recipient first.");
     if(!resume&&(file.size<=0||file.size>MAX_FILE))return setError("V1 supports files up to 500 MB.");
     if(!resume){
-      setError("");setNotice("");setBusy(true);setPaused(false);pauseRef.current=false;
+      setError("");setNotice("");setGuestLink("");setGuestSecret("");setBusy(true);setPaused(false);pauseRef.current=false;
       try{
-        const accepted=window.confirm("Recipient key verification\n\nRecipient: @"+recipient.username+"\nFingerprint:\n"+recipient.fingerprint.match(/.{1,4}/g)?.join(" ")+"\n\nOnly continue if you have verified this fingerprint with the recipient through a trusted channel.");
-        if(!accepted){setBusy(false);return;}
-        await api("/api/v1/trusted-keys",{userId:recipient.userId,keyVersion:recipient.keyVersion,fingerprint:recipient.fingerprint});
+        let guestKeys:{privateKey:string;publicKey:string}|null=null;
+        let guestToken="";
+        if(recipientMode==="registered"){
+          const accepted=window.confirm("Recipient key verification\n\nRecipient: @"+recipient!.username+"\nFingerprint:\n"+recipient!.fingerprint.match(/.{1,4}/g)?.join(" ")+"\n\nOnly continue if you have verified this fingerprint with the recipient through a trusted channel.");
+          if(!accepted){setBusy(false);return;}
+          await api("/api/v1/trusted-keys",{userId:recipient!.userId,keyVersion:recipient!.keyVersion,fingerprint:recipient!.fingerprint});
+        }else{
+          guestKeys=createGuestRecipientKeys();
+          guestToken=createGuestAccessToken();
+        }
         const created=await api("/api/v1/transfers",{fileName:file.name,sizeBytes:file.size,contentType:file.type||"application/octet-stream"},{"Idempotency-Key":crypto.randomUUID()});
         const id=created.transferId as string;
         const key=createTransferFileKey();
         const identity=await api("/api/v1/keys/me");
         if(!identity.key)throw new Error("Your encryption identity is not ready.");
         const envelope=await createRecipientEnvelope({
-          fileKey:key,transferId:id,recipientKeyVersion:recipient.keyVersion,
-          recipientX25519PublicKey:recipient.keyAgreementPublicKey,
+          fileKey:key,transferId:id,recipientKeyVersion:recipientMode==="registered"?recipient!.keyVersion:1,
+          recipientX25519PublicKey:recipientMode==="registered"?recipient!.keyAgreementPublicKey:guestKeys!.publicKey,
           senderEd25519PrivateKey:privateBundle.ed25519PrivateKey,
           senderEd25519PublicKey:identity.key.signingPublicKey
         });
-        await api("/api/v1/transfers/"+id+"/recipient",{username:recipient.username,envelope});
+        if(recipientMode==="registered"){
+          await api("/api/v1/transfers/"+id+"/recipient",{username:recipient!.username,envelope});
+        }else{
+          await api("/api/v1/transfers/"+id+"/guest",{accessToken:guestToken,envelope});
+          setGuestLink(location.origin+"/guest#"+encodeURIComponent(guestToken));
+          setGuestSecret(guestKeys!.privateKey);
+          setNotice("Guest access created. Share the link and decryption secret separately; the secret is not stored by Raven.");
+        }
         const wrappedFileKey=await wrapTransferFileKey(key,privateBundle.x25519PrivateKey,id);
-        const checkpoint:TransferCheckpoint={transferId:id,ownerUserId:userId,fileName:file.name,fileSize:file.size,lastModified:file.lastModified,contentType:file.type||"application/octet-stream",recipientUsername:recipient.username,wrappedFileKey,createdAt:Date.now()};
+        const checkpoint:TransferCheckpoint={transferId:id,ownerUserId:userId,fileName:file.name,fileSize:file.size,lastModified:file.lastModified,contentType:file.type||"application/octet-stream",recipientUsername:recipientMode==="registered"?recipient!.username:"guest",wrappedFileKey,createdAt:Date.now()};
         await saveCheckpoint(checkpoint);
         setCheckpoints(v=>[...v.filter(x=>x.transferId!==id),checkpoint]);
         setActiveCheckpoint(checkpoint);
@@ -226,17 +243,21 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
     <div className="workspace-heading"><div><p className="eyebrow">RAVEN TRANSFERS</p><h2>Send a file</h2></div><span className="storage-pill">{formatBytes(usage.committedBytes)} stored</span></div>
     <p className="muted">Files are encrypted in this browser before upload. Raven stores encrypted chunks only.</p>
     <div className="transfer-form">
-      <label>Recipient's Raven username
-        <div className="inline-field"><input value={recipientName} onChange={e=>{setRecipientName(e.target.value);setRecipient(null);}} placeholder="e.g. alex_raven"/><button type="button" className="secondary compact" onClick={lookupRecipient} disabled={!recipientName.trim()||busy}>Find</button></div>
-      </label>
-      {recipient&&<div className="recipient-preview"><b>@{recipient.username}</b><span>Key fingerprint · v{recipient.keyVersion}</span><code>{recipient.fingerprint.match(/.{1,4}/g)?.join(" ")}</code><small>Confirm this fingerprint with the recipient before sending.</small></div>}
+      <div className="inline-field"><button type="button" className={recipientMode==="registered"?"":"secondary"} onClick={()=>{setRecipientMode("registered");setGuestLink("");setGuestSecret("");}} disabled={busy}>Raven recipient</button><button type="button" className={recipientMode==="guest"?"":"secondary"} onClick={()=>{setRecipientMode("guest");setRecipient(null);setGuestLink("");setGuestSecret("");}} disabled={busy}>Guest link</button></div>
+      {recipientMode==="registered"?<>
+        <label>Recipient's Raven username
+          <div className="inline-field"><input value={recipientName} onChange={e=>{setRecipientName(e.target.value);setRecipient(null);}} placeholder="e.g. alex_raven"/><button type="button" className="secondary compact" onClick={lookupRecipient} disabled={!recipientName.trim()||busy}>Find</button></div>
+        </label>
+        {recipient&&<div className="recipient-preview"><b>@{recipient.username}</b><span>Key fingerprint · v{recipient.keyVersion}</span><code>{recipient.fingerprint.match(/.{1,4}/g)?.join(" ")}</code><small>Confirm this fingerprint with the recipient before sending.</small></div>}
+      </>:<p className="hint">Create a one-time guest link. The access link and decryption secret are separate; share the secret through a different trusted channel.</p>}
       <label>Choose file<input type="file" onChange={e=>setFile(e.target.files?.[0]||null)} disabled={busy}/></label>
       {file&&<p className="hint">{file.name} · {formatBytes(file.size)}</p>}
       {file&&checkpoints.filter(cp=>cp.ownerUserId===userId&&cp.fileName===file.name&&cp.fileSize===file.size&&cp.lastModified===file.lastModified).map(cp=><button key={cp.transferId} type="button" className="secondary" disabled={busy} onClick={()=>resumeSavedCheckpoint(cp)}>Resume saved transfer to @{cp.recipientUsername}</button>)}
+      {guestLink&&<div className="recipient-preview"><b>Guest access link</b><code>{guestLink}</code><button type="button" className="secondary compact" onClick={()=>navigator.clipboard.writeText(guestLink)}>Copy link</button><b>Separate decryption secret</b><code>{guestSecret}</code><button type="button" className="secondary compact" onClick={()=>navigator.clipboard.writeText(guestSecret)}>Copy secret</button><small>Do not send the secret in the same message as the link. Raven stores only a hash of the access token, never this decryption secret.</small></div>}
       {busy&&<div className="progress-area"><div className="progress-track"><span style={{width:progress+"%"}}/></div><div className="progress-label"><span>{progress}% uploaded</span><span>{nextChunk} chunks verified</span></div></div>}
       {paused&&file&&transferId&&fileKey
         ? <button type="button" onClick={()=>startTransfer(true)}>Resume upload</button>
-        : <button type="button" disabled={!file||!recipient||busy} onClick={()=>startTransfer(false)}>Encrypt and send</button>}
+        : <button type="button" disabled={!file||(recipientMode==="registered"&&!recipient)||busy} onClick={()=>startTransfer(false)}>Encrypt and send</button>}
       {busy&&<button type="button" className="secondary" onClick={pauseUpload}>Pause after current chunk</button>}
     </div>
     <div className="workspace-section"><div className="section-title"><h3>Notifications</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
@@ -250,6 +271,6 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
     </div>
     {notice&&<p className="notice">{notice}</p>}
     {error&&<p className="error">{error}</p>}
-    <p className="hint">This test deployment uses the configured storage driver. With local storage, a Render persistent disk is required; the free ephemeral filesystem is not suitable for keeping transfers.</p>
+    <p className="hint">This deployment uses the configured object-storage provider. Files are encrypted in your browser before Raven sends them to storage.</p>
   </section>;
 }
