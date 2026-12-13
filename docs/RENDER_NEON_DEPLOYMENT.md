@@ -32,6 +32,8 @@ This is the current test-deployment path. It uses Backblaze B2 as the object sto
    - Allowed headers: `*` (the browser sends the signed request's content-type header).
    - Max age: `3600` seconds.
    Do not use a wildcard origin for the private production bucket. Backblaze documents S3-compatible CORS configuration in its [CORS guide](https://www.backblaze.com/docs/cloud-storage-enable-cors-with-the-s3-compatible-api).
+
+Backblaze B2 keeps object versions by default. Raven's B2 cleanup adapter lists and permanently deletes every version and delete marker by version ID before releasing quota. As an additional safety net, configure a B2 lifecycle rule to keep only the latest version of each object (or delete non-current versions after one day). Lifecycle rules run periodically, so they are a safety net—not a replacement for Raven's deletion worker. See [Backblaze's versioning documentation](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api-bucket-versions) and [lifecycle rules](https://www.backblaze.com/docs/cloud-storage-lifecycle-rules).
 9. In Google Cloud OAuth settings, add the exact Render callback URL as an authorized redirect URI. Add the Render origin as an authorized JavaScript origin if requested.
 10. Keep `STORAGE_DRIVER=b2`. Render runs migrations 001–005 in its pre-deploy step. Use a new empty Neon database for the first deployment; do not point the migration runner at an existing database without reviewing its schema first.
 11. Visit the Render URL. Sign in with Google, choose a Raven username, create an encryption identity, save and confirm the recovery phrase, then unlock it to open the transfer workspace.
