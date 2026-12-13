@@ -11,8 +11,8 @@ export async function runCleanupCycle(){
     WHERE t.state IN ('expired','cancelled')
       AND NOT EXISTS (
         SELECT 1 FROM cleanup_jobs j
-        WHERE j.transfer_id=t.id AND j.job_type='delete_transfer' AND j.status IN ('queued','running','done')
-      )`);
+        WHERE j.transfer_id=t.id AND j.job_type='delete_transfer' AND j.status IN ('queued','running','done','failed')
+      ) ON CONFLICT DO NOTHING`);
   const jobs=await transaction(async client=>{
     const q=await client.query(`SELECT id,transfer_id FROM cleanup_jobs
       WHERE job_type='delete_transfer' AND status IN ('queued','failed') AND run_after<=now()
