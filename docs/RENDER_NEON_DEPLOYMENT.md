@@ -25,7 +25,7 @@ This is the temporary test deployment path. It lets you test Google sign-in, enc
    - `RAVEN_ADMIN_EMAIL`: the Google-verified email that should receive the initial Super Administrator role.
 5. Keep `STORAGE_DRIVER=local` and `LOCAL_STORAGE_DIR=/var/data/raven/objects`. Do not add R2 credentials yet.
 6. In Google Cloud OAuth settings, add the Render callback URL above as an authorized redirect URI. Add the Render origin as an authorized JavaScript origin if requested by the Google client configuration.
-7. Deploy. The API runs migrations only in CI; it does not automatically mutate the Neon database. Apply migrations 001, 002, 003 and 004 to the new empty Neon database in order, using the SQL files in `apps/api/migrations/`. Do not apply these to an existing database without reviewing its schema first.
+7. Deploy. Render runs the included versioned migration command as its pre-deploy step. It applies migrations 001–004 in order and records each successful migration. Use a new empty Neon database for the first test deployment; do not point this initial migration runner at an existing database without reviewing its schema first.
 8. Visit the Render URL. Sign in with Google, choose a Raven username, create an encryption identity, save and confirm the recovery phrase, then unlock it to open the transfer workspace.
 
 ## Test the transfer flow
