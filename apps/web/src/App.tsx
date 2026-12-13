@@ -108,7 +108,7 @@ export default function App() {
               <span>Plan</span><b>{user.planId}</b>
             </div>
             <EncryptionSetup onUnlocked={handleEncryptionUnlock} />
-            {privateBundle && <TransferDashboard privateBundle={privateBundle} />}
+            {privateBundle && <TransferDashboard privateBundle={privateBundle} userId={user.id} />}
             <div className="notice">Your account session is managed by Raven. Losing access to Google will not immediately end an existing Raven session.</div>
             <button className="secondary" onClick={logout}>Sign out</button>
           </>
