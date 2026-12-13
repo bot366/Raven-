@@ -1,8 +1,10 @@
 import pg from "pg";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 
+const migrationDirectory=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"../migrations");
 const migrations=[
   "001_stage1a.sql",
   "002_google_registration.sql",
@@ -25,7 +27,7 @@ try{
   for(const file of migrations){
     const exists=await client.query("SELECT 1 FROM raven_schema_migrations WHERE version=$1",[file]);
     if(exists.rowCount)continue;
-    const sql=await readFile(path.resolve(process.cwd(),"apps/api/migrations",file),"utf8");
+    const sql=await readFile(path.resolve(migrationDirectory,file),"utf8");
     console.log("Applying Raven migration:",file);
     await client.query(sql);
     await client.query("INSERT INTO raven_schema_migrations(version) VALUES($1)",[file]);
