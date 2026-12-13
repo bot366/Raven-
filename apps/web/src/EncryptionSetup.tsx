@@ -10,7 +10,7 @@ import {
   type PrivateBundle
 } from "./crypto";
 
-const API = (import.meta as any).env.VITE_API_BASE_URL || "http://localhost:4000";
+const API = (import.meta as any).env.VITE_API_BASE_URL ?? ((import.meta as any).env.DEV ? "http://localhost:4000" : "");
 
 type KeyRecord = {
   keyVersion: number;
@@ -40,7 +40,7 @@ function normalizePhrase(value: string) {
   return value.trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 }
 
-export default function EncryptionSetup() {
+export default function EncryptionSetup({ onUnlocked }: { onUnlocked?: (bundle: PrivateBundle | null) => void }) {
   const [record, setRecord] = useState<KeyResponse | null>(null);
   const [phase, setPhase] = useState<"loading" | "setup" | "confirm" | "unlock" | "resetPassword" | "ready">("loading");
   const [password, setPassword] = useState("");
@@ -66,6 +66,8 @@ export default function EncryptionSetup() {
         setPhase("setup");
       });
   }, []);
+
+  useEffect(() => { onUnlocked?.(privateBundle); }, [privateBundle, onUnlocked]);
 
   useEffect(() => {
     if (!privateBundle) return;
