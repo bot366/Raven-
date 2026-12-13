@@ -110,6 +110,25 @@ export async function verifyAndPromote(tempKey: string, acceptedKey: string, exp
     await rm(localPath(tempKey), { force: true });
     return { size: accepted.byteLength, sha256: promotedHash };
   }
+  // Make promotion retry-safe: B2 buckets retain object versions, so never
+  // issue a second copy to an accepted key after a successful-but-uncommitted copy.
+  try {
+    const existingHead = await client!.send(new HeadObjectCommand({ Bucket: bucketName(), Key: acceptedKey }));
+    if (Number(existingHead.ContentLength) !== expectedSize) throw new Error("PROMOTED_OBJECT_VERIFICATION_FAILED");
+    const existingObject = await client!.send(new GetObjectCommand({ Bucket: bucketName(), Key: acceptedKey }));
+    if (!existingObject.Body) throw new Error("PROMOTED_OBJECT_MISSING");
+    const existingBytes = await existingObject.Body.transformToByteArray();
+    const existingHash = createHash("sha256").update(existingBytes).digest("hex");
+    if (existingBytes.byteLength !== expectedSize || existingHash !== expectedSha256.toLowerCase()) {
+      throw new Error("PROMOTED_OBJECT_VERIFICATION_FAILED");
+    }
+    await client!.send(new DeleteObjectCommand({ Bucket: bucketName(), Key: tempKey }));
+    return { size: existingBytes.byteLength, sha256: existingHash };
+  } catch (error) {
+    const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    const name = (error as Error).name;
+    if (status !== 404 && name !== "NotFound" && name !== "NoSuchKey") throw error;
+  }
   const copySource = `/${bucketName()}/${tempKey.split("/").map(encodeURIComponent).join("/")}`;
   await client!.send(new CopyObjectCommand({
     Bucket: bucketName(), Key: acceptedKey, CopySource: copySource,
