@@ -2,7 +2,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { pool, transaction } from "./db.js";
-import { assertStorageConfigured, createUploadUrl, createDownloadUrl, verifyAndPromote } from "./storage.js";
+import { assertStorageConfigured, createUploadUrl, createDownloadUrl, verifyAndPromote, storageDriver, storeLocalAttempt, readLocalObject } from "./storage.js";
+import { config } from "./config.js";
+import { createPublicKey, verify as verifySignature } from "node:crypto";
 
 type Options = {
   authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -95,14 +97,36 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
         const a=await db.query("INSERT INTO chunk_upload_attempts(id,transfer_id,chunk_index,object_key,idempotency_key,expected_size_bytes,upload_expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes') RETURNING id,expected_size_bytes,upload_expires_at",[attemptId,id.data,index.data,key,idempotency,size]);
         return {...a.rows[0],contentType:c.rows[0].content_type};
       });
-      const uploadUrl=await createUploadUrl(record.object_key,record.contentType,Number(record.expected_size_bytes),300);
-      return reply.code(201).send({attemptId:record.id,uploadUrl,expiresAt:record.upload_expires_at,expectedCiphertextBytes:record.expected_size_bytes,requiredHeaders:{"Content-Type":record.contentType}});
+      const uploadUrl=storageDriver()==="r2"
+        ? await createUploadUrl(record.object_key,record.contentType,Number(record.expected_size_bytes),300)
+        : `/api/v1/transfers/${id.data}/chunks/${index.data}/attempts/${record.id}/content`;
+      return reply.code(201).send({attemptId:record.id,uploadUrl,uploadMode:storageDriver(),expiresAt:record.upload_expires_at,expectedCiphertextBytes:record.expected_size_bytes,requiredHeaders:{"Content-Type":record.contentType}});
     }catch(error){
       if((error as Error).message==="NOT_FOUND")return reply.code(404).send({error:"not_found",message:"Transfer chunk not found."});
       if((error as Error).message==="NOT_UPLOADABLE")return reply.code(409).send({error:"chunk_not_uploadable",message:"This chunk is not accepting uploads."});
       if((error as Error).message==="ATTEMPT_EXPIRED")return reply.code(410).send({error:"attempt_expired",message:"That idempotent attempt has expired. Use a new Idempotency-Key."});
       throw error;
     }
+  });
+
+
+  app.put("/api/v1/transfers/:transferId/chunks/:index/attempts/:attemptId/content",auth,async(request,reply)=>{
+    if(storageDriver()!=="local")return reply.code(404).send({error:"not_found",message:"This upload route is only used by local storage mode."});
+    const p=request.params as any,id=z.string().uuid().safeParse(p.transferId),index=z.coerce.number().int().min(0).safeParse(p.index),attemptId=z.string().uuid().safeParse(p.attemptId);
+    if(!id.success||!index.success||!attemptId.success)return reply.code(400).send({error:"invalid_upload",message:"Invalid upload identifiers."});
+    const bytes=request.body;
+    if(!Buffer.isBuffer(bytes))return reply.code(400).send({error:"invalid_body",message:"Send the encrypted chunk as application/octet-stream."});
+    const q=await pool.query("SELECT a.object_key,a.expected_size_bytes,a.state,a.upload_expires_at FROM chunk_upload_attempts a JOIN transfers t ON t.id=a.transfer_id WHERE a.id=$1 AND a.transfer_id=$2 AND a.chunk_index=$3 AND t.owner_user_id=$4",[attemptId.data,id.data,index.data,options.getUserId(request)]);
+    if(!q.rowCount)return reply.code(404).send({error:"attempt_not_found",message:"Upload attempt not found."});
+    const row=q.rows[0];
+    if(row.state!=="issued"||new Date(row.upload_expires_at).getTime()<Date.now())return reply.code(410).send({error:"attempt_expired",message:"Create a new upload attempt."});
+    if(bytes.byteLength!==Number(row.expected_size_bytes))return reply.code(413).send({error:"wrong_chunk_size",message:"Encrypted chunk size does not match the expected size."});
+    try{await storeLocalAttempt(row.object_key,bytes);}catch(error){
+      if((error as NodeJS.ErrnoException).code==="EEXIST")return reply.code(409).send({error:"attempt_already_uploaded",message:"This upload attempt already contains data."});
+      throw error;
+    }
+    await pool.query("UPDATE chunk_upload_attempts SET state='uploaded' WHERE id=$1",[attemptId.data]);
+    return {uploaded:true,bytes:bytes.byteLength};
   });
 
   app.post("/api/v1/transfers/:transferId/chunks/:index/complete",auth,async(request,reply)=>{
@@ -116,7 +140,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
         if(!q.rowCount||q.rows[0].owner_user_id!==owner)throw new Error("NOT_FOUND");
         const row=q.rows[0];
         if(row.chunk_state==="verified")return {alreadyVerified:true,transferReady:row.transfer_state==="ready"};
-        if(row.state!=="issued"||new Date(row.upload_expires_at).getTime()<Date.now())throw new Error("ATTEMPT_EXPIRED");
+        if(!["issued","uploaded"].includes(row.state)||new Date(row.upload_expires_at).getTime()<Date.now())throw new Error("ATTEMPT_EXPIRED");
         if(row.transfer_state!=="uploading"||new Date(row.reservation_expires_at).getTime()<Date.now())throw new Error("TRANSFER_CLOSED");
         await db.query("UPDATE chunk_upload_attempts SET state='verifying',expected_sha256=$2 WHERE id=$1",[row.id,body.data.sha256]);
         const acceptedKey=`raven/transfers/${id.data}/chunks/${index.data}/accepted`;
@@ -166,8 +190,27 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
       [id.data,index.data,options.getUserId(request)]
     );
     if(!recipient.rowCount)return reply.code(404).send({error:"chunk_unavailable",message:"This verified chunk is not available to this recipient."});
+    if(storageDriver()==="local")return {downloadPath:`/api/v1/transfers/${id.data}/chunks/${index.data}/content`};
     const downloadUrl=await createDownloadUrl(recipient.rows[0].accepted_object_key,300);
     return {downloadUrl,expiresInSeconds:300};
+  });
+
+
+  app.get("/api/v1/transfers/:transferId/chunks/:index/content",auth,async(request,reply)=>{
+    if(storageDriver()!=="local")return reply.code(404).send({error:"not_found",message:"Direct content route is only used by local storage mode."});
+    const p=request.params as any,id=z.string().uuid().safeParse(p.transferId),index=z.coerce.number().int().min(0).safeParse(p.index);
+    if(!id.success||!index.success)return reply.code(400).send({error:"invalid_chunk",message:"Invalid transfer or chunk identifier."});
+    const q=await pool.query(
+      "SELECT c.accepted_object_key,c.ciphertext_size_bytes,c.ciphertext_sha256,c.nonce FROM transfer_chunks c JOIN transfers t ON t.id=c.transfer_id LEFT JOIN recipients r ON r.transfer_id=t.id AND r.user_id=$3 AND r.revoked_at IS NULL WHERE t.id=$1 AND c.chunk_index=$2 AND c.state='verified' AND (t.owner_user_id=$3 OR r.id IS NOT NULL) AND (t.expires_at IS NULL OR t.expires_at>now())",
+      [id.data,index.data,options.getUserId(request)]
+    );
+    if(!q.rowCount)return reply.code(404).send({error:"chunk_unavailable",message:"Verified chunk is unavailable."});
+    const bytes=await readLocalObject(q.rows[0].accepted_object_key);
+    reply.header("Content-Type","application/octet-stream");
+    reply.header("Content-Length",String(bytes.byteLength));
+    reply.header("X-Raven-SHA256",q.rows[0].ciphertext_sha256.trim());
+    reply.header("X-Raven-Nonce",q.rows[0].nonce);
+    return reply.send(bytes);
   });
 
   app.get("/api/v1/storage/usage",auth,async request=>{
