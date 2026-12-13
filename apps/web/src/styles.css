@@ -68,3 +68,10 @@ textarea:focus{border-color:#9bb9ec;box-shadow:0 0 0 3px #9bb9ec22}
 .transfer-row b{font-size:13px;overflow-wrap:anywhere}
 .transfer-row span,.transfer-row small{font-size:11px;color:#91a2ba}
 @media(max-width:520px){.transfer-workspace{padding:16px}.transfer-row{align-items:flex-start}.workspace-heading{align-items:flex-start}}
+
+
+.admin-dashboard { margin-top: 28px; }
+.admin-stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 12px; margin: 18px 0 24px; }
+.admin-stats > div { display: flex; flex-direction: column; gap: 5px; padding: 14px; border: 1px solid var(--border, #dfe3e8); border-radius: 12px; }
+.admin-stats span, .admin-stats small { color: var(--muted, #687386); font-size: 12px; }
+.admin-stats b { font-size: 22px; }
