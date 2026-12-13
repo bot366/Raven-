@@ -32,8 +32,11 @@ if (parsed.data.NODE_ENV === "production") {
   if (!process.env.GOOGLE_REDIRECT_URI?.trim() || !parsed.data.GOOGLE_REDIRECT_URI.startsWith("https://")) {
     throw new Error("GOOGLE_REDIRECT_URI must be explicitly configured as an HTTPS callback URL in production.");
   }
-  if (!parsed.data.R2_ACCOUNT_ID || !parsed.data.R2_ACCESS_KEY_ID || !parsed.data.R2_SECRET_ACCESS_KEY || !parsed.data.R2_BUCKET) {
-    throw new Error("R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET are required in production.");
+  if (parsed.data.STORAGE_DRIVER === "r2" && (!parsed.data.R2_ACCOUNT_ID || !parsed.data.R2_ACCESS_KEY_ID || !parsed.data.R2_SECRET_ACCESS_KEY || !parsed.data.R2_BUCKET)) {
+    throw new Error("R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET are required when STORAGE_DRIVER=r2.");
+  }
+  if (parsed.data.STORAGE_DRIVER === "local" && !parsed.data.LOCAL_STORAGE_DIR.startsWith("/")) {
+    throw new Error("LOCAL_STORAGE_DIR must be an absolute path in production; attach a persistent disk.");
   }
 }
 
