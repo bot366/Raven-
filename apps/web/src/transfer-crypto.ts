@@ -41,6 +41,12 @@ async function chunkKey(fileKey: Uint8Array, transferId: string, index: number) 
 function chunkAad(transferId: string,index: number,plaintextSize: number) {
   return encoder.encode(`RAVEN-CHUNK-AAD-v1\0${PROTOCOL_VERSION}\0${transferId}\0${index}\0${plaintextSize}`);
 }
+export function createGuestRecipientKeys() {
+  const privateKey=x25519.utils.randomSecretKey();
+  return {privateKey:toB64(privateKey),publicKey:toB64(x25519.getPublicKey(privateKey))};
+}
+export function createGuestAccessToken() { return toB64(randomBytes(32)); }
+
 export function createTransferFileKey() { return randomBytes(32); }
 
 export async function encryptTransferChunk(fileKey: Uint8Array,transferId: string,index: number,plaintext: Uint8Array): Promise<EncryptedChunk> {
