@@ -338,13 +338,27 @@ export function buildServer() {
     const recoverySalt = encodedBytes(data.recoveryWrapper.salt);
     const recoveryNonce = encodedBytes(data.recoveryWrapper.nonce);
     const recoveryCiphertext = encodedBytes(data.recoveryWrapper.ciphertext);
+    const expectedFingerprint = createHash("sha256").update(Buffer.concat([
+      Buffer.from("RAVEN-IDENTITY-FINGERPRINT-v1\\0X25519\\0"),
+      agreement,
+      Buffer.from("\\0Ed25519\\0"),
+      signing
+    ])).digest("hex");
+    const passwordKdf = data.passwordWrapper.kdfParameters;
+    const recoveryKdf = data.recoveryWrapper.kdfParameters;
     if (agreement.length !== 32 || signing.length !== 32 ||
+        agreement.every(byte => byte === 0) || signing.every(byte => byte === 0) ||
         passwordSalt.length !== 16 || recoverySalt.length !== 16 ||
         passwordNonce.length !== 12 || recoveryNonce.length !== 12 ||
         passwordCiphertext.length < 32 || recoveryCiphertext.length < 32 ||
         data.passwordWrapper.kdfAlgorithm !== "Argon2id" ||
-        data.recoveryWrapper.kdfAlgorithm !== "HKDF-SHA-256") {
-      return reply.code(400).send({ error: "invalid_key_material", message: "The encryption key material has invalid lengths or algorithms." });
+        passwordKdf.memorySize !== 65536 || passwordKdf.iterations !== 3 ||
+        passwordKdf.parallelism !== 1 || passwordKdf.hashLength !== 32 ||
+        data.recoveryWrapper.kdfAlgorithm !== "HKDF-SHA-256" ||
+        recoveryKdf.hash !== "SHA-256" ||
+        recoveryKdf.info !== "RAVEN-RECOVERY-WRAPPER-v1" ||
+        expectedFingerprint !== data.fingerprint) {
+      return reply.code(400).send({ error: "invalid_key_material", message: "The encryption key material has invalid lengths, algorithms or fingerprint." });
     }
     try {
       await transaction(async client => {
