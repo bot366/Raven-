@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, raven-v1-stage1a-auth, raven-v1-google-registration]
+    branches: [main, raven-v1-stage1a-auth, raven-v1-google-registration, raven-v1-stage1b-encryption]
   pull_request:
 jobs:
   verify:
@@ -37,5 +37,6 @@ jobs:
       - run: npm audit --audit-level=high
       - run: psql "$DATABASE_URL" -f apps/api/migrations/001_stage1a.sql
       - run: psql "$DATABASE_URL" -f apps/api/migrations/002_google_registration.sql
+      - run: psql "$DATABASE_URL" -f apps/api/migrations/003_stage1b_user_keys.sql
       - run: npm run build
       - run: npm test
