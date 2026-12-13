@@ -10,10 +10,10 @@ Raven Works is a web application for secure, resumable large-file transfers over
 - Google account authentication and username onboarding are being implemented on `raven-v1-google-registration`.
 - Anyone can register with Google; after authentication they choose a unique Raven username.
 - Raven creates its own server-managed session. Existing Raven sessions do not depend on a live Google token.
-- Stage 1b browser encryption identity and Stage 2–4 transfer/storage foundations are in progress on `raven-v1-stages2-4-build`.
-- Stage 3 includes versioned chunk encryption and signed X25519 recipient envelopes; Stage 4 includes private R2 upload attempts and independent object verification.
-- Upload/download user experience, recipient onboarding and live-transfer UI remain later stages.
-- This branch is a feature proposal and is not deployed or merged to main.
+- Stage 1b browser encryption identity, Stage 2–4 transfer/storage foundations and an initial registered-recipient transfer workspace are on `raven-v1-test-ready`.
+- A local persistent-disk storage adapter is included so you can test without Cloudflare. R2 remains an optional storage driver.
+- Render + Neon deployment instructions are in [docs/RENDER_NEON_DEPLOYMENT.md](docs/RENDER_NEON_DEPLOYMENT.md).
+- This is a test-ready feature branch, not a production-approved release; restart-resume, live transfer, guest delivery and durable cleanup still need completion.
 
 ## Core requirements
 
@@ -40,7 +40,7 @@ Requirements: Node.js 22+, npm 10+ and PostgreSQL 14+.
 1. Copy `.env.example` to `.env` and configure the database and Google OAuth values.
 2. Run `npm install`.
 3. Apply `apps/api/migrations/001_stage1a.sql` and then `apps/api/migrations/002_google_registration.sql` to a disposable local database.
-4. Run `npm run dev` for the API.
+4. Apply migrations 001–004 to a disposable local database.\n5. Run `npm run dev` for the API.
 5. Run `npm run dev:web` for the web application.
 6. Configure `VITE_API_BASE_URL` to point to the API origin.
 
