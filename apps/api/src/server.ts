@@ -112,7 +112,7 @@ export function buildServer() {
   app.register(cors, {
     origin: config.APP_ORIGIN,
     credentials: true,
-    methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"]
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
   });
   app.register(rateLimit, { global: true, max: 120, timeWindow: "1 minute" });
   app.register(fastifyStatic, { root: path.resolve(process.cwd(), "apps/web/dist"), prefix: "/", wildcard: false });
