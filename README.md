@@ -10,7 +10,9 @@ Raven Works is a web application for secure, resumable large-file transfers over
 - Google account authentication and username onboarding are being implemented on `raven-v1-google-registration`.
 - Anyone can register with Google; after authentication they choose a unique Raven username.
 - Raven creates its own server-managed session. Existing Raven sessions do not depend on a live Google token.
-- Browser encryption keys and the file-transfer engines are not yet implemented.
+- Stage 1b browser encryption identity and Stage 2–4 transfer/storage foundations are in progress on `raven-v1-stages2-4-build`.
+- Stage 3 includes versioned chunk encryption and signed X25519 recipient envelopes; Stage 4 includes private R2 upload attempts and independent object verification.
+- Upload/download user experience, recipient onboarding and live-transfer UI remain later stages.
 - This branch is a feature proposal and is not deployed or merged to main.
 
 ## Core requirements
@@ -42,7 +44,7 @@ Requirements: Node.js 22+, npm 10+ and PostgreSQL 14+.
 5. Run `npm run dev:web` for the web application.
 6. Configure `VITE_API_BASE_URL` to point to the API origin.
 
-See [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) and [Stage 1a implementation notes](docs/STAGE_1A_IMPLEMENTATION.md).
+See [Stage 2–4 implementation notes](docs/STAGE_2_4_IMPLEMENTATION.md), [transfer crypto protocol](docs/TRANSFER_CRYPTO_PROTOCOL_V1.md), and [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) and [Stage 1a implementation notes](docs/STAGE_1A_IMPLEMENTATION.md).
 
 ## Documentation
 

@@ -12,7 +12,11 @@ const schema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional().default(""),
   GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
   GOOGLE_REDIRECT_URI: z.string().url().optional().default("http://localhost:4000/api/v1/auth/google/callback"),
-  RAVEN_ADMIN_EMAIL: z.string().email().optional().default("")
+  RAVEN_ADMIN_EMAIL: z.string().email().optional().default(""),
+  R2_ACCOUNT_ID: z.string().optional().default(""),
+  R2_ACCESS_KEY_ID: z.string().optional().default(""),
+  R2_SECRET_ACCESS_KEY: z.string().optional().default(""),
+  R2_BUCKET: z.string().optional().default("")
 });
 
 const parsed = schema.safeParse(process.env);
@@ -25,6 +29,9 @@ if (parsed.data.NODE_ENV === "production") {
   }
   if (!process.env.GOOGLE_REDIRECT_URI?.trim() || !parsed.data.GOOGLE_REDIRECT_URI.startsWith("https://")) {
     throw new Error("GOOGLE_REDIRECT_URI must be explicitly configured as an HTTPS callback URL in production.");
+  }
+  if (!parsed.data.R2_ACCOUNT_ID || !parsed.data.R2_ACCESS_KEY_ID || !parsed.data.R2_SECRET_ACCESS_KEY || !parsed.data.R2_BUCKET) {
+    throw new Error("R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET are required in production.");
   }
 }
 
