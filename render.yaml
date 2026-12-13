@@ -7,10 +7,6 @@ services:
     preDeployCommand: npm run migrate --workspace @raven/api
     startCommand: npm run start --workspace @raven/api
     healthCheckPath: /health
-    disk:
-      name: raven-objects
-      mountPath: /var/data/raven
-      sizeGB: 10
     envVars:
       - key: NODE_ENV
         value: production
@@ -31,6 +27,14 @@ services:
       - key: RAVEN_ADMIN_EMAIL
         sync: false
       - key: STORAGE_DRIVER
-        value: local
-      - key: LOCAL_STORAGE_DIR
-        value: /var/data/raven/objects
+        value: b2
+      - key: B2_REGION
+        sync: false
+      - key: B2_ENDPOINT
+        sync: false
+      - key: B2_KEY_ID
+        sync: false
+      - key: B2_APPLICATION_KEY
+        sync: false
+      - key: B2_BUCKET
+        sync: false
