@@ -2,6 +2,7 @@ import { pool, transaction } from "./db.js";
 import { deleteObject } from "./storage.js";
 
 export async function runCleanupCycle(){
+  await pool.query("UPDATE cleanup_jobs SET status='failed',run_after=now() WHERE status='running' AND created_at<now()-interval '15 minutes'");
   await pool.query(`UPDATE transfers SET state='expired',updated_at=now()
     WHERE (state='ready' AND expires_at<=now())
        OR (state='uploading' AND reservation_expires_at<=now())`);
