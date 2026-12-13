@@ -134,7 +134,7 @@ async function checkpointWrappingKey(privateKeyBase64:string,salt:Uint8Array,tra
   const material=await crypto.subtle.importKey("raw",owned(fromB64(privateKeyBase64)),"HKDF",false,["deriveKey"]);
   return crypto.subtle.deriveKey({
     name:"HKDF",hash:"SHA-256",salt:owned(salt),
-    info:owned(encoder.encode("RAVEN-LOCAL-CHECKPOINT-v1\\0"+transferId))
+    info:owned(encoder.encode("RAVEN-LOCAL-CHECKPOINT-v1\0"+transferId))
   },material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
 }
 
@@ -144,7 +144,7 @@ export async function wrapTransferFileKey(fileKey:Uint8Array,privateKeyBase64:st
   const key=await checkpointWrappingKey(privateKeyBase64,salt,transferId);
   const ciphertext=await crypto.subtle.encrypt({
     name:"AES-GCM",iv:owned(nonce),
-    additionalData:owned(encoder.encode("RAVEN-LOCAL-CHECKPOINT-AAD-v1\\0"+transferId)),tagLength:128
+    additionalData:owned(encoder.encode("RAVEN-LOCAL-CHECKPOINT-AAD-v1\0"+transferId)),tagLength:128
   },key,owned(fileKey));
   return {salt:toB64(salt),nonce:toB64(nonce),ciphertext:toB64(new Uint8Array(ciphertext))};
 }
@@ -153,7 +153,7 @@ export async function unwrapTransferFileKey(wrapper:LocalCheckpointKey,privateKe
   const key=await checkpointWrappingKey(privateKeyBase64,fromB64(wrapper.salt),transferId);
   const plaintext=await crypto.subtle.decrypt({
     name:"AES-GCM",iv:owned(fromB64(wrapper.nonce)),
-    additionalData:owned(encoder.encode("RAVEN-LOCAL-CHECKPOINT-AAD-v1\\0"+transferId)),tagLength:128
+    additionalData:owned(encoder.encode("RAVEN-LOCAL-CHECKPOINT-AAD-v1\0"+transferId)),tagLength:128
   },key,owned(fromB64(wrapper.ciphertext)));
   if(plaintext.byteLength!==32)throw new Error("The saved transfer checkpoint is invalid.");
   return new Uint8Array(plaintext);
