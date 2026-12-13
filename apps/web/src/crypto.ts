@@ -27,7 +27,7 @@ export type KeySetupPayload = {
   recoveryWrapper: KeyWrapper;
 };
 
-type PrivateBundle = {
+export type PrivateBundle = {
   version: 1;
   x25519PrivateKey: string;
   ed25519PrivateKey: string;
@@ -99,7 +99,7 @@ async function decryptBundle(wrapper: KeyWrapper, keyBytes: Uint8Array, wrapperT
   return JSON.parse(new TextDecoder().decode(plaintext)) as PrivateBundle;
 }
 
-export async function createEncryptionIdentity(password: string): Promise<{ payload: KeySetupPayload; recoveryPhrase: string }> {
+export async function createEncryptionIdentity(password: string): Promise<{ payload: KeySetupPayload; recoveryPhrase: string; privateBundle: PrivateBundle }> {
   if (password.length < 12) throw new Error("Use an encryption password with at least 12 characters.");
   const xPrivate = x25519.utils.randomSecretKey();
   const edPrivate = ed25519.utils.randomSecretKey();
@@ -130,6 +130,7 @@ export async function createEncryptionIdentity(password: string): Promise<{ payl
 
   return {
     recoveryPhrase: phrase,
+    privateBundle: bundle,
     payload: {
       keyVersion: 1,
       keyAgreementAlgorithm: "X25519",
