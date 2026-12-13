@@ -87,7 +87,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
   });
 
   app.get("/api/v1/transfers",auth,async request=>{
-    const r=await pool.query("SELECT id,state,file_name,declared_size_bytes,encrypted_size_bytes,chunk_count,created_at,completed_at,expires_at FROM transfers WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 100",[options.getUserId(request)]);
+    const r=await pool.query("SELECT t.id,t.state,t.file_name,t.declared_size_bytes,t.encrypted_size_bytes,t.chunk_count,t.created_at,t.completed_at,t.expires_at,(SELECT recipient_type FROM recipients r WHERE r.transfer_id=t.id LIMIT 1) AS recipient_type FROM transfers t WHERE t.owner_user_id=$1 ORDER BY t.created_at DESC LIMIT 100",[options.getUserId(request)]);
     return {transfers:r.rows};
   });
 
@@ -291,6 +291,85 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
       throw error;
     }
     return reply.code(201).send({recipientAdded:true});
+  });
+
+  app.post("/api/v1/transfers/:transferId/guest",auth,async(request,reply)=>{
+    const transferId=z.string().uuid().safeParse((request.params as any).transferId);
+    const body=z.object({accessToken:z.string().min(40).max(64),envelope:envelopeSchema}).safeParse(request.body);
+    if(!transferId.success||!body.success)return reply.code(400).send({error:"invalid_guest_recipient",message:"Guest access details are invalid."});
+    if(body.data.envelope.transferId!==transferId.data||body.data.envelope.recipientKeyVersion!==1)return reply.code(400).send({error:"invalid_guest_envelope",message:"The guest key envelope does not match this transfer."});
+    const senderId=options.getUserId(request);
+    const sender=await pool.query("SELECT k.signing_public_key FROM user_keys k WHERE k.user_id=$1 AND k.retired_at IS NULL",[senderId]);
+    if(!sender.rowCount)return reply.code(409).send({error:"sender_key_missing",message:"Set up your encryption identity first."});
+    const envelope=body.data.envelope;
+    if(envelope.senderSigningPublicKey!==Buffer.from(sender.rows[0].signing_public_key).toString("base64"))return reply.code(409).send({error:"sender_key_changed",message:"Your encryption identity changed. Refresh and try again."});
+    const prefix=Buffer.from("302a300506032b6570032100","hex");
+    const publicKey=createPublicKey({key:Buffer.concat([prefix,Buffer.from(sender.rows[0].signing_public_key)]),format:"der",type:"spki"});
+    const payload=["RAVEN-KEY-ENVELOPE-v1",envelope.protocolVersion,envelope.transferId,envelope.recipientKeyVersion,envelope.ephemeralPublicKey,envelope.salt,envelope.nonce,envelope.ciphertext,envelope.senderSigningPublicKey].join("\n");
+    if(!verifySignature(null,Buffer.from(payload,"utf8"),publicKey,Buffer.from(envelope.signature,"base64")))return reply.code(400).send({error:"invalid_envelope_signature",message:"Raven could not verify the sender's signature."});
+    const tokenHash=createHash("sha256").update(body.data.accessToken).digest("hex");
+    try{
+      await transaction(async db=>{
+        const transfer=await db.query("SELECT recipient_count,state FROM transfers WHERE id=$1 AND owner_user_id=$2 FOR UPDATE",[transferId.data,senderId]);
+        if(!transfer.rowCount)throw new Error("TRANSFER_NOT_FOUND");
+        if(transfer.rows[0].state!=="uploading"||Number(transfer.rows[0].recipient_count)>0)throw new Error("RECIPIENT_ALREADY_SET");
+        const inserted=await db.query("INSERT INTO recipients(transfer_id,recipient_type,credential_hash) VALUES($1,'guest',$2) RETURNING id",[transferId.data,tokenHash]);
+        await db.query("INSERT INTO key_envelopes(transfer_id,recipient_id,recipient_key_version,protocol_version,envelope,sender_signature) VALUES($1,$2,1,1,$3,$4)",[transferId.data,inserted.rows[0].id,JSON.stringify(envelope),envelope.signature]);
+        await db.query("UPDATE transfers SET recipient_count=1,updated_at=now() WHERE id=$1",[transferId.data]);
+      });
+    }catch(error){
+      if((error as Error).message==="TRANSFER_NOT_FOUND")return reply.code(404).send({error:"transfer_not_found",message:"Transfer not found."});
+      if((error as Error).message==="RECIPIENT_ALREADY_SET")return reply.code(409).send({error:"recipient_locked",message:"A recipient has already been assigned."});
+      throw error;
+    }
+    return reply.code(201).send({guestRecipientAdded:true});
+  });
+
+  app.post("/api/v1/transfers/:transferId/guest/revoke",auth,async(request,reply)=>{
+    const transferId=z.string().uuid().safeParse((request.params as any).transferId);
+    if(!transferId.success)return reply.code(400).send({error:"invalid_transfer",message:"Invalid transfer identifier."});
+    const result=await pool.query(
+      "UPDATE recipients r SET revoked_at=now() FROM transfers t WHERE r.transfer_id=t.id AND t.id=$1 AND t.owner_user_id=$2 AND r.recipient_type='guest' AND r.revoked_at IS NULL RETURNING r.id",
+      [transferId.data,options.getUserId(request)]
+    );
+    if(!result.rowCount)return reply.code(404).send({error:"guest_not_found",message:"No active guest recipient was found for this transfer."});
+    return {revoked:true};
+  });
+
+  app.post("/api/v1/guest/open",async(request,reply)=>{
+    const body=z.object({accessToken:z.string().min(40).max(64)}).safeParse(request.body);
+    if(!body.success)return reply.code(400).send({error:"invalid_guest_token",message:"The guest access token is invalid."});
+    const tokenHash=createHash("sha256").update(body.data.accessToken).digest("hex");
+    const q=await pool.query(
+      "SELECT t.id,t.file_name,t.declared_size_bytes,t.encrypted_size_bytes,t.chunk_count,t.state,t.expires_at,u.id AS sender_user_id,u.username AS sender_username,k.key_version AS sender_key_version,k.signing_public_key,k.fingerprint AS sender_fingerprint,ke.envelope FROM recipients r JOIN transfers t ON t.id=r.transfer_id JOIN key_envelopes ke ON ke.recipient_id=r.id JOIN users u ON u.id=t.owner_user_id JOIN user_keys k ON k.user_id=u.id AND k.signing_public_key=decode(ke.envelope->>'senderSigningPublicKey','base64') WHERE r.recipient_type='guest' AND r.credential_hash=$1 AND r.revoked_at IS NULL AND (r.expires_at IS NULL OR r.expires_at>now()) AND t.state IN ('uploading','ready') AND (t.expires_at IS NULL OR t.expires_at>now())",
+      [tokenHash]
+    );
+    if(!q.rowCount)return reply.code(404).send({error:"guest_transfer_unavailable",message:"This guest transfer is invalid, revoked or expired."});
+    const row=q.rows[0];
+    await pool.query("UPDATE recipients SET last_accessed_at=now() WHERE credential_hash=$1",[tokenHash]);
+    const chunks=await pool.query("SELECT chunk_index,plaintext_size_bytes,ciphertext_size_bytes,ciphertext_sha256,nonce,state FROM transfer_chunks WHERE transfer_id=$1 ORDER BY chunk_index",[row.id]);
+    return {
+      transfer:{id:row.id,fileName:row.file_name,declaredSizeBytes:Number(row.declared_size_bytes),encryptedSizeBytes:Number(row.encrypted_size_bytes),chunkCount:row.chunk_count,state:row.state,expiresAt:row.expires_at},
+      sender:{userId:row.sender_user_id,username:row.sender_username,keyVersion:row.sender_key_version,signingPublicKey:Buffer.from(row.signing_public_key).toString("base64"),fingerprint:row.sender_fingerprint},
+      envelope:row.envelope,chunks:chunks.rows,trusted:false
+    };
+  });
+
+  app.post("/api/v1/guest/chunks/:index/download",async(request,reply)=>{
+    const body=z.object({accessToken:z.string().min(40).max(64)}).safeParse(request.body);
+    const index=z.coerce.number().int().min(0).safeParse((request.params as any).index);
+    if(!body.success||!index.success)return reply.code(400).send({error:"invalid_guest_download",message:"Guest download details are invalid."});
+    try{assertStorageConfigured();}catch{return reply.code(503).send({error:"storage_not_configured",message:"Raven storage is not configured yet."});}
+    const tokenHash=createHash("sha256").update(body.data.accessToken).digest("hex");
+    const q=await pool.query(
+      "SELECT c.accepted_object_key FROM recipients r JOIN transfers t ON t.id=r.transfer_id JOIN transfer_chunks c ON c.transfer_id=t.id WHERE r.recipient_type='guest' AND r.credential_hash=$1 AND r.revoked_at IS NULL AND (r.expires_at IS NULL OR r.expires_at>now()) AND t.state IN ('uploading','ready') AND (t.expires_at IS NULL OR t.expires_at>now()) AND c.chunk_index=$2 AND c.state='verified'",
+      [tokenHash,index.data]
+    );
+    if(!q.rowCount)return reply.code(404).send({error:"guest_chunk_unavailable",message:"This verified chunk is not available."});
+    if(storageDriver()==="local")return reply.code(503).send({error:"guest_local_storage_unsupported",message:"Guest downloads require configured object storage."});
+    const downloadUrl=await createDownloadUrl(q.rows[0].accepted_object_key,300);
+    await pool.query("UPDATE recipients SET last_accessed_at=now() WHERE credential_hash=$1",[tokenHash]);
+    return {downloadUrl,expiresInSeconds:300};
   });
 
   app.get("/api/v1/inbox",auth,async request=>{
