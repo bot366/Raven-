@@ -11,7 +11,7 @@ import { config } from "./config.js";
 const configured = !!(config.R2_ACCOUNT_ID && config.R2_ACCESS_KEY_ID && config.R2_SECRET_ACCESS_KEY && config.R2_BUCKET);
 const client = configured ? new S3Client({
   region: "auto",
-  endpoint: \`https://\${config.R2_ACCOUNT_ID}.r2.cloudflarestorage.com\`,
+  endpoint: `https://${config.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
   credentials: { accessKeyId: config.R2_ACCESS_KEY_ID, secretAccessKey: config.R2_SECRET_ACCESS_KEY },
   forcePathStyle: true
 }) : null;
@@ -83,7 +83,7 @@ export async function verifyAndPromote(tempKey:string,acceptedKey:string,expecte
   }
   await client!.send(new CopyObjectCommand({
     Bucket:config.R2_BUCKET,Key:acceptedKey,
-    CopySource:\`\${config.R2_BUCKET}/\${tempKey.split("/").map(encodeURIComponent).join("/")}\`,
+    CopySource:`${config.R2_BUCKET}/${tempKey.split("/").map(encodeURIComponent).join("/")}`,
     MetadataDirective:"REPLACE",ContentType:"application/octet-stream"
   }));
   const accepted=await client!.send(new GetObjectCommand({Bucket:config.R2_BUCKET,Key:acceptedKey}));
