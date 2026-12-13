@@ -68,6 +68,24 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     }
   });
 
+
+  app.post("/api/v1/transfers/:transferId/cancel",auth,async(request,reply)=>{
+    const id=z.string().uuid().safeParse((request.params as any).transferId);
+    if(!id.success)return reply.code(400).send({error:"invalid_transfer",message:"Invalid transfer identifier."});
+    const result=await transaction(async db=>{
+      const q=await db.query("SELECT state FROM transfers WHERE id=$1 AND owner_user_id=$2 FOR UPDATE",[id.data,options.getUserId(request)]);
+      if(!q.rowCount)return "NOT_FOUND";
+      if(["cancelled","expired"].includes(q.rows[0].state))return "ALREADY_CLOSED";
+      if(!["uploading","ready"].includes(q.rows[0].state))return "NOT_CANCELLABLE";
+      await db.query("UPDATE transfers SET state='cancelled',cancelled_at=now(),updated_at=now() WHERE id=$1",[id.data]);
+      await db.query("INSERT INTO cleanup_jobs(transfer_id,job_type,status) VALUES($1,'delete_transfer','queued') ON CONFLICT DO NOTHING",[id.data]);
+      return "CANCELLED";
+    });
+    if(result==="NOT_FOUND")return reply.code(404).send({error:"not_found",message:"Transfer not found."});
+    if(result==="NOT_CANCELLABLE")return reply.code(409).send({error:"not_cancellable",message:"This transfer cannot be cancelled in its current state."});
+    return {cancelled:result==="CANCELLED",alreadyClosed:result==="ALREADY_CLOSED"};
+  });
+
   app.get("/api/v1/transfers",auth,async request=>{
     const r=await pool.query("SELECT id,state,file_name,declared_size_bytes,encrypted_size_bytes,chunk_count,created_at,completed_at,expires_at FROM transfers WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 100",[options.getUserId(request)]);
     return {transfers:r.rows};
@@ -156,6 +174,8 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
           await db.query("UPDATE usage_accounts SET reserved_bytes=reserved_bytes-$2,committed_bytes=committed_bytes+$3,updated_at=now() WHERE user_id=$1",[owner,Number(row.reservation_bytes),bytes]);
           await db.query("INSERT INTO usage_records(user_id,transfer_id,operation,bytes,idempotency_key) VALUES($1,$2,'commit',$3,$4),($1,$2,'release_reservation',$5,$6)",[owner,id.data,bytes,`transfer:${id.data}:commit`,Number(row.reservation_bytes),`transfer:${id.data}:reservation-release`]);
           ready=true;
+        }else{
+          await db.query("UPDATE transfers SET reservation_expires_at=now()+interval '24 hours',updated_at=now() WHERE id=$1",[id.data]);
         }
         return {alreadyVerified:false,transferReady:ready,verifiedSize:verified.size,verifiedSha256:verified.sha256};
       });
