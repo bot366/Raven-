@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   createEncryptionIdentity,
+  createPasswordWrapper,
   unlockWithPassword,
   unlockWithRecoveryPhrase,
   verifyPrivateBundle,
@@ -40,9 +41,11 @@ function normalizePhrase(value: string) {
 
 export default function EncryptionSetup() {
   const [record, setRecord] = useState<KeyResponse | null>(null);
-  const [phase, setPhase] = useState<"loading" | "setup" | "confirm" | "unlock" | "ready">("loading");
+  const [phase, setPhase] = useState<"loading" | "setup" | "confirm" | "unlock" | "resetPassword" | "ready">("loading");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [recoveryPhrase, setRecoveryPhrase] = useState("");
   const [phraseConfirmation, setPhraseConfirmation] = useState("");
   const [useRecovery, setUseRecovery] = useState(false);
@@ -62,6 +65,26 @@ export default function EncryptionSetup() {
         setPhase("setup");
       });
   }, []);
+
+  useEffect(() => {
+    if (!privateBundle) return;
+    let timer = window.setTimeout(lockAfterInactivity, 15 * 60 * 1000);
+    function lockAfterInactivity() {
+      setPrivateBundle(null);
+      setPhase("unlock");
+      setError("Encryption was locked after 15 minutes of inactivity.");
+    }
+    function resetTimer() {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(lockAfterInactivity, 15 * 60 * 1000);
+    }
+    const events = ["pointerdown", "keydown", "touchstart"];
+    events.forEach(event => window.addEventListener(event, resetTimer, { passive: true }));
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach(event => window.removeEventListener(event, resetTimer));
+    };
+  }, [privateBundle]);
 
   const words = useMemo(() => pending?.recoveryPhrase.split(" ") ?? [], [pending]);
 
@@ -133,9 +156,39 @@ export default function EncryptionSetup() {
       setPrivateBundle(bundle);
       setPassword("");
       setRecoveryPhrase("");
-      setPhase("ready");
+      if (useRecovery) {
+        setUseRecovery(false);
+        setPhase("resetPassword");
+      } else {
+        setPhase("ready");
+      }
     } catch {
       setError("Could not unlock this encryption identity. Check your password or recovery phrase.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+
+  async function saveNewPassword(event: React.FormEvent) {
+    event.preventDefault();
+    if (!privateBundle || !record?.key) return;
+    setError("");
+    if (newPassword.length < 12) return setError("Your encryption password must be at least 12 characters.");
+    if (newPassword !== confirmNewPassword) return setError("The two new passwords do not match.");
+    setBusy(true);
+    try {
+      const wrapper = await createPasswordWrapper(privateBundle, newPassword);
+      const verified = await unlockWithPassword(newPassword, wrapper);
+      verifyPrivateBundle(verified, record.key.keyAgreementPublicKey, record.key.signingPublicKey);
+      await api("/api/v1/keys/wrappers/password", { passwordWrapper: wrapper });
+      setRecord({ ...record, wrappers: { ...record.wrappers, password: wrapper } });
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setNotice("");
+      setPhase("ready");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not update your encryption password.");
     } finally {
       setBusy(false);
     }
@@ -203,6 +256,26 @@ export default function EncryptionSetup() {
     </section>
   );
 
+
+  if (phase === "resetPassword" && privateBundle) return (
+    <section className="crypto-card">
+      <p className="eyebrow">UPDATE ENCRYPTION PASSWORD</p>
+      <h2>Set a new encryption password.</h2>
+      <p className="muted">Raven has recovered your keys locally. Choose a new password to replace the old password wrapper. The private keys themselves do not change.</p>
+      <form onSubmit={saveNewPassword}>
+        <label>New encryption password
+          <input type="password" autoComplete="new-password" minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} required />
+        </label>
+        <label>Confirm new encryption password
+          <input type="password" autoComplete="new-password" minLength={12} value={confirmNewPassword} onChange={event => setConfirmNewPassword(event.target.value)} required />
+        </label>
+        <button disabled={busy}>{busy ? "Updating wrapper…" : "Save new password"}</button>
+      </form>
+      <button className="link" type="button" onClick={() => { setPhase("ready"); setError(""); }}>Not now</button>
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+
   return (
     <section className="crypto-card">
       <div className="crypto-heading">
@@ -211,6 +284,7 @@ export default function EncryptionSetup() {
       </div>
       <p className="muted">Your encryption identity is active in this browser tab. Lock it when you finish. Closing or refreshing the tab will require another unlock.</p>
       {record?.key && <div className="fingerprint"><span>Key fingerprint · v{record.key.keyVersion}</span><code>{record.key.fingerprint.match(/.{1,4}/g)?.join(" ")}</code></div>}
+      <button className="secondary" onClick={() => { setPhase("resetPassword"); setError(""); }}>Change encryption password</button>
       <button className="secondary" onClick={() => { setPrivateBundle(null); setPhase("unlock"); setError(""); }}>Lock encryption</button>
       {!privateBundle && <p className="hint">Your keys are locked.</p>}
     </section>
