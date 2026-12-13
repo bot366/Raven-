@@ -12,6 +12,7 @@ const MAX_FILE=500*1024*1024;
 
 type UserKey={userId:string;username:string;keyVersion:number;keyAgreementPublicKey:string;signingPublicKey:string;fingerprint:string};
 type InboxItem={id:string;file_name:string;declared_size_bytes:string;encrypted_size_bytes:string;chunk_count:number;state:string;sender_username:string;sender_fingerprint:string;created_at:string};
+type NotificationItem={id:string;notification_type:string;payload:Record<string,unknown>;read_at:string|null;created_at:string};
 type Manifest={
   transfer:{id:string;fileName:string;declaredSizeBytes:number;encryptedSizeBytes:number;chunkCount:number;state:string;expiresAt:string|null};
   sender:{userId:string;username:string;keyVersion:number;signingPublicKey:string;fingerprint:string};
@@ -47,18 +48,20 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
   const [fileKey,setFileKey]=useState<Uint8Array|null>(null);
   const [inbox,setInbox]=useState<InboxItem[]>([]);
   const [sent,setSent]=useState<any[]>([]);
+  const [notifications,setNotifications]=useState<NotificationItem[]>([]);
   const [usage,setUsage]=useState<{committedBytes:number;reservedBytes:number}>({committedBytes:0,reservedBytes:0});
   const [checkpoints,setCheckpoints]=useState<TransferCheckpoint[]>([]);
   const [activeCheckpoint,setActiveCheckpoint]=useState<TransferCheckpoint|null>(null);
   const pauseRef=useRef(false);
 
   const refresh=useCallback(async()=>{
-    const [incoming,outgoing,used]=await Promise.all([
-      api("/api/v1/inbox"),api("/api/v1/transfers"),api("/api/v1/storage/usage")
+    const [incoming,outgoing,used,alerts]=await Promise.all([
+      api("/api/v1/inbox"),api("/api/v1/transfers"),api("/api/v1/storage/usage"),api("/api/v1/notifications")
     ]);
     setInbox(incoming.transfers||[]);
     setSent(outgoing.transfers||[]);
     setUsage(used);
+    setNotifications(alerts.notifications||[]);
   },[]);
 
   useEffect(()=>{refresh().catch(e=>setError(e.message));listCheckpoints(userId).then(setCheckpoints).catch(e=>setError("Local resume storage is unavailable: "+e.message));},[refresh,userId]);
@@ -235,6 +238,9 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
         ? <button type="button" onClick={()=>startTransfer(true)}>Resume upload</button>
         : <button type="button" disabled={!file||!recipient||busy} onClick={()=>startTransfer(false)}>Encrypt and send</button>}
       {busy&&<button type="button" className="secondary" onClick={pauseUpload}>Pause after current chunk</button>}
+    </div>
+    <div className="workspace-section"><div className="section-title"><h3>Notifications</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
+      {notifications.length===0?<p className="hint">You are all caught up.</p>:notifications.map(note=><div className="transfer-row" key={note.id}><div><b>{note.notification_type==="transfer_received"?"A file was sent to you":"Raven update"}</b><span>{new Date(note.created_at).toLocaleString()}</span><small>{note.read_at?"Read":"New"}</small></div></div>)}
     </div>
     <div className="workspace-section"><div className="section-title"><h3>Received files</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
       {inbox.length===0?<p className="hint">Files sent to your Raven username will appear here.</p>:inbox.map(item=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>From @{item.sender_username} · {formatBytes(Number(item.declared_size_bytes))} · {item.state}</span><small>Key fingerprint: {item.sender_fingerprint?.slice(0,16)}…</small></div><button className="secondary compact" onClick={()=>receive(item)} disabled={!["ready","uploading"].includes(item.state)}>{item.state==="uploading"?"Receive live":"Download"}</button></div>)}
