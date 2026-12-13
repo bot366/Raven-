@@ -1,4 +1,3 @@
-BEGIN;
 
 ALTER TABLE auth_tokens DROP CONSTRAINT IF EXISTS auth_tokens_purpose_check;
 ALTER TABLE auth_tokens ADD CONSTRAINT auth_tokens_purpose_check
@@ -382,4 +381,3 @@ DROP TRIGGER IF EXISTS admin_audit_logs_no_update ON admin_audit_logs;
 CREATE TRIGGER admin_audit_logs_no_update BEFORE UPDATE OR DELETE ON admin_audit_logs
   FOR EACH ROW EXECUTE FUNCTION raven_reject_audit_mutation();
 
-COMMIT;
