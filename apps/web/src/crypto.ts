@@ -1,5 +1,5 @@
 import { argon2id } from "hash-wasm";
-import { generateMnemonic, mnemonicToSeed } from "@scure/bip39";
+import { generateMnemonic, mnemonicToSeed, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english";
 import { ed25519, x25519 } from "@noble/curves/ed25519";
 
@@ -152,6 +152,8 @@ export async function unlockWithPassword(password: string, wrapper: KeyWrapper) 
 }
 
 export async function unlockWithRecoveryPhrase(phrase: string, wrapper: KeyWrapper) {
+  const normalized = phrase.trim().toLowerCase().replace(/\\s+/g, " ");
+  if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase.");
   const salt = fromBase64(wrapper.salt);
   const key = await recoveryKey(phrase.trim().toLowerCase().replace(/\s+/g, " "), salt);
   return decryptBundle(wrapper, key, "recovery");
