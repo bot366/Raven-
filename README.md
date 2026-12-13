@@ -12,7 +12,12 @@ Raven Works is a web application for secure, resumable large-file transfers over
 - Backblaze B2 is the current object-storage target through the S3-compatible adapter. Cloudflare R2 is supported as a future provider option.
 - Render + Neon + Backblaze deployment instructions are in [docs/RENDER_NEON_DEPLOYMENT.md](docs/RENDER_NEON_DEPLOYMENT.md).
 - Email delivery is intentionally disabled: no email verification, transfer emails, expiry reminders or Resend setup.
-- This is a test-ready feature branch, not a production-approved release; live download, guest delivery, reconciliation, admin tools and security review still need completion.
+- Live receive is supported by polling and downloading verified chunks while the sender is still uploading.
+- Guest links use a high-entropy access token plus a separate X25519 decryption secret; the sender can revoke guest access.
+- In-app notifications include received-file and expiry reminders; users can mark them as read.
+- A role-protected admin dashboard provides service summaries, account review, Super Administrator account suspension/reactivation and audit-log viewing.
+- Six-hour storage reconciliation records missing objects and queues orphaned objects for cleanup without blindly rewriting the usage ledger.
+- This is still a test branch, not a production-approved release; real B2 integration testing, security review, broader browser/network tests and further admin/recovery hardening remain.
 
 ## Core requirements
 
