@@ -182,6 +182,12 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
     }
   }
 
+  async function revokeGuest(id:string){
+    if(!window.confirm("Revoke this guest link now? The guest will no longer be able to start new downloads."))return;
+    try{await api("/api/v1/transfers/"+id+"/guest/revoke",{});setNotice("Guest access revoked.");await refresh();}
+    catch(e){setError((e as Error).message);}
+  }
+
   async function cancelTransfer(id:string){
     if(!window.confirm("Cancel this transfer? Raven will revoke new downloads and queue encrypted object deletion."))return;
     try{await api("/api/v1/transfers/"+id+"/cancel",{});setNotice("Transfer cancelled. Its stored ciphertext is queued for deletion.");await refresh();}
@@ -267,7 +273,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
       {inbox.length===0?<p className="hint">Files sent to your Raven username will appear here.</p>:inbox.map(item=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>From @{item.sender_username} · {formatBytes(Number(item.declared_size_bytes))} · {item.state}</span><small>Key fingerprint: {item.sender_fingerprint?.slice(0,16)}…</small></div><button className="secondary compact" onClick={()=>receive(item)} disabled={!["ready","uploading"].includes(item.state)}>{item.state==="uploading"?"Receive live":"Download"}</button></div>)}
     </div>
     <div className="workspace-section"><div className="section-title"><h3>Sent files</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
-      {sent.length===0?<p className="hint">Your sent transfers will appear here.</p>:sent.map((item:any)=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>{formatBytes(Number(item.declared_size_bytes))} · {item.state}</span></div>{["uploading","ready"].includes(item.state)?<button className="secondary compact" onClick={()=>cancelTransfer(item.id)}>Cancel</button>:<span className="state-label">{item.state}</span>}</div>)}
+      {sent.length===0?<p className="hint">Your sent transfers will appear here.</p>:sent.map((item:any)=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>{formatBytes(Number(item.declared_size_bytes))} · {item.state}</span></div>{["uploading","ready"].includes(item.state)?<><button className="secondary compact" onClick={()=>cancelTransfer(item.id)}>Cancel</button>{item.recipient_type==="guest"&&<button className="secondary compact" onClick={()=>revokeGuest(item.id)}>Revoke guest</button>}</>:<span className="state-label">{item.state}</span>}</div>)}
     </div>
     {notice&&<p className="notice">{notice}</p>}
     {error&&<p className="error">{error}</p>}
