@@ -4,6 +4,7 @@ on:
     branches: [main, raven-v1-stage1a-auth, raven-v1-google-registration, raven-v1-stage1b-encryption, raven-v1-stages2-4-build]
   pull_request:
 # Validate migrations 001–004, builds, dependency audit and browser crypto protocol tests.
+# Keep this workflow enabled on the Stage 2–4 feature branch.
 jobs:
   verify:
     runs-on: ubuntu-latest
