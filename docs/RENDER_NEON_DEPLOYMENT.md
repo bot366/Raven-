@@ -25,7 +25,7 @@ This is the temporary test deployment path. It lets you test Google sign-in, enc
    - `RAVEN_ADMIN_EMAIL`: the Google-verified email that should receive the initial Super Administrator role.
 5. Keep `STORAGE_DRIVER=local` and `LOCAL_STORAGE_DIR=/var/data/raven/objects`. Do not add R2 credentials yet.
 6. In Google Cloud OAuth settings, add the Render callback URL above as an authorized redirect URI. Add the Render origin as an authorized JavaScript origin if requested by the Google client configuration.
-7. Deploy. Render runs the included versioned migration command as its pre-deploy step. It applies migrations 001–004 in order and records each successful migration. Use a new empty Neon database for the first test deployment; do not point this initial migration runner at an existing database without reviewing its schema first.
+7. Deploy. Render runs the included versioned migration command as its pre-deploy step. It applies migrations 001–005 in order and records each successful migration. Use a new empty Neon database for the first test deployment; do not point this initial migration runner at an existing database without reviewing its schema first.
 8. Visit the Render URL. Sign in with Google, choose a Raven username, create an encryption identity, save and confirm the recovery phrase, then unlock it to open the transfer workspace.
 
 ## Test the transfer flow
@@ -37,7 +37,7 @@ This is the temporary test deployment path. It lets you test Google sign-in, enc
 - Sign into the recipient account, unlock encryption, and open the received file from the inbox.
 - Raven verifies ciphertext hashes before making chunks downloadable; the recipient's browser verifies and decrypts each chunk.
 
-The current upload resume control works while the page and encryption identity remain open. A full browser-restart resume/checkpoint flow, live streaming downloads, guest links, email notifications, admin dashboard and background cleanup/reconciliation workers still need their later implementation and testing before this is a production release.
+The upload engine supports pause/retry and browser-restart resume: select the same original file after signing back in and unlocking the same encryption identity. The file key is stored only as a locally encrypted IndexedDB checkpoint. Expiry, cancellation and retryable object deletion are handled by a background cleanup worker. Live download during upload, guest links, email notifications, expiry reminders, full admin dashboard and periodic storage reconciliation are not included yet.
 
 ## Moving to Cloudflare R2 later
 
