@@ -150,7 +150,10 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
         await api("/api/v1/transfers/"+id+"/chunks/"+index+"/complete",{attemptId:attempt.attemptId,sha256:encrypted.sha256,nonce:encrypted.nonce});
         setNextChunk(index+1);setProgress(Math.round(((index+1)/count)*100));
       }
-      setNotice("Transfer uploaded and verified. It is available in the recipient's Raven inbox.");
+      await deleteCheckpoint(id);
+      setCheckpoints(v=>v.filter(x=>x.transferId!==id));
+      setActiveCheckpoint(null);
+      setNotice("Transfer uploaded and verified. It is now available in the recipient inbox.");
       setBusy(false);setPaused(false);setFile(null);setFileKey(null);setTransferId(null);setNextChunk(0);
       await refresh();
     }catch(e){
@@ -211,6 +214,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
       {recipient&&<div className="recipient-preview"><b>@{recipient.username}</b><span>Key fingerprint · v{recipient.keyVersion}</span><code>{recipient.fingerprint.match(/.{1,4}/g)?.join(" ")}</code><small>Confirm this fingerprint with the recipient before sending.</small></div>}
       <label>Choose file<input type="file" onChange={e=>setFile(e.target.files?.[0]||null)} disabled={busy}/></label>
       {file&&<p className="hint">{file.name} · {formatBytes(file.size)}</p>}
+      {file&&checkpoints.filter(cp=>cp.ownerUserId===userId&&cp.fileName===file.name&&cp.fileSize===file.size&&cp.lastModified===file.lastModified).map(cp=><button key={cp.transferId} type="button" className="secondary" disabled={busy} onClick={()=>resumeSavedCheckpoint(cp)}>Resume saved transfer to @{cp.recipientUsername}</button>)}
       {busy&&<div className="progress-area"><div className="progress-track"><span style={{width:progress+"%"}}/></div><div className="progress-label"><span>{progress}% uploaded</span><span>{nextChunk} chunks verified</span></div></div>}
       {paused&&file&&transferId&&fileKey
         ? <button type="button" onClick={()=>startTransfer(true)}>Resume upload</button>
