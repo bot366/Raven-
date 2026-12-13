@@ -3,7 +3,7 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
-import { OAuth2Client } from "google-auth-library";
+import { OAuth2Client, CodeChallengeMethod } from "google-auth-library";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { pool, transaction } from "./db.js";
@@ -140,7 +140,7 @@ export function buildServer() {
       state,
       nonce,
       code_challenge: pkceChallenge(verifier),
-      code_challenge_method: "S256"
+      code_challenge_method: CodeChallengeMethod.S256
     });
     return reply.redirect(url);
   });
