@@ -18,9 +18,9 @@ export function assertStorageConfigured(): S3Client {
   if (!client || !config.R2_BUCKET) throw new Error("R2_NOT_CONFIGURED");
   return client;
 }
-export async function createUploadUrl(key:string,contentType:string,expiresIn=300) {
+export async function createUploadUrl(key:string,contentType:string,contentLength:number,expiresIn=300) {
   assertStorageConfigured();
-  const command=new PutObjectCommand({Bucket:config.R2_BUCKET,Key:key,ContentType:contentType});
+  const command=new PutObjectCommand({Bucket:config.R2_BUCKET,Key:key,ContentType:contentType,ContentLength:contentLength});
   return getSignedUrl(client!,command,{expiresIn});
 }
 export async function verifyAndPromote(tempKey:string,acceptedKey:string,expectedSize:number,expectedSha256:string) {
