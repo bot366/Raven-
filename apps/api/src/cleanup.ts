@@ -100,7 +100,7 @@ export async function runStorageReconciliation(){
         scanned++;
         found.add(item.Key);
         if(!expected.has(item.Key)){
-          const existing=await pool.query(`SELECT 1 FROM cleanup_jobs WHERE job_type='delete_object' AND object_key=$1 AND status IN ('queued','running') LIMIT 1`,[item.Key]);
+          const existing=await pool.query(`SELECT 1 FROM cleanup_jobs WHERE job_type='delete_object' AND object_key=$1 AND status IN ('queued','running','failed') LIMIT 1`,[item.Key]);
           if(!existing.rowCount){
             await pool.query("INSERT INTO cleanup_jobs(object_key,job_type,status) VALUES($1,'delete_object','queued')",[item.Key]);
             orphaned++;
