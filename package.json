@@ -1,0 +1,6 @@
+{
+  "name":"raven-works","private":true,"version":"0.1.0",
+  "workspaces":["apps/api","apps/web"],
+  "scripts":{"dev":"npm run dev --workspace @raven/api","dev:web":"npm run dev --workspace @raven/web","build":"npm run build --workspace @raven/api && npm run build --workspace @raven/web","test":"npm run test --workspace @raven/api"},
+  "engines":{"node":">=22.0.0","npm":">=10.0.0"}
+}

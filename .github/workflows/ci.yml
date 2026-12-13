@@ -1,0 +1,41 @@
+name: CI
+on:
+  push:
+    branches: [main, raven-v1-stage1a-auth, raven-v1-google-registration]
+  pull_request:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: raven_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d raven_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      RUN_DB_TESTS: "true"
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/raven_test
+      APP_ORIGIN: http://localhost:5173
+      WEB_APP_URL: http://localhost:5173
+      GOOGLE_CLIENT_ID: raven-ci-client.apps.googleusercontent.com
+      GOOGLE_CLIENT_SECRET: raven-ci-client-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm audit --audit-level=high
+      - run: psql "$DATABASE_URL" -f apps/api/migrations/001_stage1a.sql
+      - run: psql "$DATABASE_URL" -f apps/api/migrations/002_google_registration.sql
+      - run: npm run build
+      - run: npm test

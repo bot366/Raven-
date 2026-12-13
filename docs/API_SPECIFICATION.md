@@ -1,31 +1,31 @@
 # Raven Works — API Specification
 
-**Version:** 1.1  
+**Version:** 1.2  
 **Base path:** /api/v1  
-**Status:** Consolidated Stage 0 draft
+**Status:** Architecture contract; Google authentication and username onboarding are being implemented on a feature branch.
 
 ## 1. General rules
 - JSON APIs over HTTPS.
 - Server-side authorization for every protected operation.
 - REST/database state is authoritative; WebSockets are advisory.
 - Validate request schemas, ownership, transfer state, expiry and recipient scope.
-- Use consistent error envelopes and non-enumerating responses for authentication-sensitive flows.
 - State-changing requests must be idempotent where retries can occur.
-- Never log passwords, raw session tokens, guest credentials, recovery phrases, private keys, file keys or presigned URLs.
+- Never log raw session tokens, Google OAuth codes/tokens, guest credentials, recovery phrases, private keys, file keys or presigned URLs.
 - Pagination and bounded response sizes are required for list endpoints.
 
 ## 2. Authentication and users
-- POST /auth/register
-- POST /auth/verify-email
-- POST /auth/resend-verification
-- POST /auth/login
+- GET /auth/google
+- GET /auth/google/callback
+- POST /profile/username
 - POST /auth/logout
 - POST /auth/logout-all
 - GET /auth/me
 - GET/PATCH /users/me
 - GET /users/lookup
 
-Email verification and password reset use hashed single-use auth_tokens. Session cookies are Secure, HttpOnly and SameSite; apply CSRF protections appropriate to deployment.
+Google OpenID Connect uses Authorization Code flow with PKCE S256, one-time state and nonce validation. The backend verifies Google ID tokens and requires a verified email. Raven stores the stable Google subject identifier but no Google access or refresh token. New users can register without an invitation and choose a unique Raven username after authentication.
+
+Raven issues its own opaque server-managed session cookie. Existing Raven sessions are independent of Google tokens and continue until Raven expires or revokes them. Permanent loss of Google access after the session expires requires a separate account recovery method; that is not implemented yet.
 
 ## 3. Key management
 - POST /keys/register
@@ -98,9 +98,8 @@ Base path /api/v1/admin:
 - POST /jobs/{jobId}/retry
 - GET/PATCH /plans
 - GET /audit-logs
-- GET /health
 
 Super Administrator and Support Administrator permissions are enforced server-side. Administrative APIs never expose plaintext or bypass E2EE.
 
 ## 10. Cross-cutting requirements
-Rate limit registration, login, token issuance/consumption, key operations, guest access and presign endpoints. Validate idempotency keys. Use generic authentication responses where enumeration is possible. Return no new authorization after expiry/revocation. Detailed request/response schemas live in the focused API contract documents.
+Rate limit authentication, username selection, key operations, guest access and presign endpoints. Validate idempotency keys. Return no new authorization after expiry/revocation. Detailed request/response schemas live in the focused API contract documents.
