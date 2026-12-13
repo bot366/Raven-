@@ -26,9 +26,15 @@ This is the current test-deployment path. It uses Backblaze B2 as the object sto
    - `RAVEN_ADMIN_EMAIL`: the Google-verified email that should receive the initial Super Administrator role.
    - `B2_REGION`, `B2_KEY_ID`, `B2_APPLICATION_KEY`, and `B2_BUCKET`.
    - `B2_ENDPOINT` only if you need to override the standard regional endpoint.
-8. In Google Cloud OAuth settings, add the exact Render callback URL as an authorized redirect URI. Add the Render origin as an authorized JavaScript origin if requested.
-9. Keep `STORAGE_DRIVER=b2`. Render runs migrations 001–005 in its pre-deploy step. Use a new empty Neon database for the first deployment; do not point the migration runner at an existing database without reviewing its schema first.
-10. Visit the Render URL. Sign in with Google, choose a Raven username, create an encryption identity, save and confirm the recovery phrase, then unlock it to open the transfer workspace.
+8. In the Backblaze bucket's S3-compatible CORS settings, allow the exact Render origin and the methods Raven uses:
+   - Allowed origin: your Render HTTPS origin only.
+   - Allowed methods: `PUT`, `GET`, and `HEAD`.
+   - Allowed headers: `*` (the browser sends the signed request's content-type header).
+   - Max age: `3600` seconds.
+   Do not use a wildcard origin for the private production bucket. Backblaze documents S3-compatible CORS configuration in its [CORS guide](https://www.backblaze.com/docs/cloud-storage-enable-cors-with-the-s3-compatible-api).
+9. In Google Cloud OAuth settings, add the exact Render callback URL as an authorized redirect URI. Add the Render origin as an authorized JavaScript origin if requested.
+10. Keep `STORAGE_DRIVER=b2`. Render runs migrations 001–005 in its pre-deploy step. Use a new empty Neon database for the first deployment; do not point the migration runner at an existing database without reviewing its schema first.
+11. Visit the Render URL. Sign in with Google, choose a Raven username, create an encryption identity, save and confirm the recovery phrase, then unlock it to open the transfer workspace.
 
 ## Current transfer test
 
@@ -41,6 +47,8 @@ This is the current test-deployment path. It uses Backblaze B2 as the object sto
 - Pause an upload, refresh or sign in again, reselect the exact original file and resume from its encrypted local checkpoint.
 
 ## Backblaze B2 and later Cloudflare R2
+
+Backblaze's S3-compatible API uses HTTPS and Signature Version 4. Use an application key created for S3-compatible access (not the account master key), restrict it to the Raven bucket, and keep the bucket private. B2 supports the S3 operations Raven needs, including presigned PUT/GET, CopyObject, HeadObject, ListObjectsV2 and DeleteObject. See the [Backblaze S3-compatible API reference](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api).
 
 The backend uses the same S3 command interface for B2 and R2. For B2, configure `STORAGE_DRIVER=b2` and the B2 variables above. When you later move to R2, configure `STORAGE_DRIVER=r2` and `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET`, then configure the R2 bucket's CORS rules for the Raven origin.
 
