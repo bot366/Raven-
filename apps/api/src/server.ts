@@ -117,7 +117,10 @@ export function buildServer() {
   app.register(rateLimit, { global: true, max: 120, timeWindow: "1 minute" });
   app.register(fastifyStatic, { root: path.resolve(process.cwd(), "apps/web/dist"), prefix: "/", wildcard: false });
   app.get("/", async (_request, reply) => reply.sendFile("index.html"));
-  app.get("/*", async (_request, reply) => reply.sendFile("index.html"));
+  app.get("/*", async (request, reply) => {
+    if (request.url.startsWith("/api/")) return reply.code(404).send({ error: "not_found", message: "API route not found." });
+    return reply.sendFile("index.html");
+  });
   app.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: 8 * 1024 * 1024 + 16 }, (_request, body, done) => done(null, body));
 
   app.addHook("onRequest", async (request, reply) => {
