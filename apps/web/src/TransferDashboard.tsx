@@ -171,43 +171,52 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
   function pauseUpload(){pauseRef.current=true;setPaused(true);}
 
   async function receive(item:InboxItem){
-    setError("");setNotice("");
+    setError("");setNotice("Connecting to the sender…");
     try{
-      const manifest:Manifest=await api("/api/v1/inbox/"+item.id);
-      if(manifest.transfer.state!=="ready")throw new Error("The sender is still uploading. You can try again when the transfer is ready.");
+      let manifest:Manifest=await api("/api/v1/inbox/"+item.id);
       if(!manifest.trusted){
         const accepted=window.confirm(
-          "First-time sender key check\n\nSender: @"+manifest.sender.username+"\nFingerprint:\n"+manifest.sender.fingerprint.match(/.{1,4}/g)?.join(" ")+"\n\nOnly accept if you have verified this fingerprint with the sender through a trusted channel."
+          "First-time sender key check\\n\\nSender: @"+manifest.sender.username+"\\nFingerprint:\\n"+manifest.sender.fingerprint.match(/.{1,4}/g)?.join(" ")+"\\n\\nOnly accept if you have verified this fingerprint with the sender through a trusted channel."
         );
-        if(!accepted)return;
+        if(!accepted){setNotice("");return;}
         await api("/api/v1/trusted-keys",{userId:manifest.sender.userId,keyVersion:manifest.sender.keyVersion,fingerprint:manifest.sender.fingerprint});
       }
       const key=await openRecipientEnvelope({
         envelope:manifest.envelope,recipientX25519PrivateKey:privateBundle.x25519PrivateKey,
         expectedSenderEd25519PublicKey:manifest.sender.signingPublicKey
       });
-      const parts:BlobPart[]=[];
-      for(const chunk of manifest.chunks){
-        if(chunk.state!=="verified")throw new Error("A file chunk is not ready yet. Try again shortly.");
-        const authorization=await api("/api/v1/transfers/"+item.id+"/chunks/"+chunk.chunk_index+"/download",{});
-        const response=authorization.downloadPath
-          ? await fetch(API+authorization.downloadPath,{credentials:"include"})
-          : await fetch(authorization.downloadUrl);
-        if(!response.ok)throw new Error("Could not download chunk "+(chunk.chunk_index+1)+".");
-        const ciphertext=new Uint8Array(await response.arrayBuffer());
-        const plain=await decryptTransferChunk(key,{
-          protocolVersion:1,transferId:item.id,chunkIndex:chunk.chunk_index,
-          plaintextSize:chunk.plaintext_size_bytes,nonce:chunk.nonce!,
-          ciphertext,sha256:chunk.ciphertext_sha256!
-        });
-        parts.push(plain.buffer as ArrayBuffer);
+      const received=new Map<number,ArrayBuffer>();
+      while(true){
+        for(const chunk of manifest.chunks){
+          if(chunk.state!=="verified"||received.has(chunk.chunk_index))continue;
+          const authorization=await api("/api/v1/transfers/"+item.id+"/chunks/"+chunk.chunk_index+"/download",{});
+          const response=authorization.downloadPath
+            ? await fetch(API+authorization.downloadPath,{credentials:"include"})
+            : await fetch(authorization.downloadUrl);
+          if(!response.ok)throw new Error("Could not download chunk "+(chunk.chunk_index+1)+".");
+          const ciphertext=new Uint8Array(await response.arrayBuffer());
+          const plain=await decryptTransferChunk(key,{
+            protocolVersion:1,transferId:item.id,chunkIndex:chunk.chunk_index,
+            plaintextSize:chunk.plaintext_size_bytes,nonce:chunk.nonce!,
+            ciphertext,sha256:chunk.ciphertext_sha256!
+          });
+          received.set(chunk.chunk_index,plain.buffer as ArrayBuffer);
+          setNotice("Receiving "+manifest.transfer.fileName+" · "+received.size+" of "+manifest.transfer.chunkCount+" verified chunks");
+        }
+        if(manifest.transfer.state==="ready"&&received.size===manifest.transfer.chunkCount)break;
+        if(["expired","cancelled","failed"].includes(manifest.transfer.state)){
+          throw new Error("This transfer was closed before the download finished.");
+        }
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        manifest=await api("/api/v1/inbox/"+item.id);
       }
+      const parts=Array.from({length:manifest.transfer.chunkCount},(_,index)=>received.get(index)!);
       const blob=new Blob(parts,{type:"application/octet-stream"});
       const url=URL.createObjectURL(blob);
       const anchor=document.createElement("a");anchor.href=url;anchor.download=manifest.transfer.fileName;anchor.click();
       URL.revokeObjectURL(url);
       setNotice("Downloaded and decrypted "+manifest.transfer.fileName+".");
-    }catch(e){setError((e as Error).message);}
+    }catch(e){setError((e as Error).message);setNotice("");}
   }
 
   return <section className="transfer-workspace">
@@ -228,7 +237,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
       {busy&&<button type="button" className="secondary" onClick={pauseUpload}>Pause after current chunk</button>}
     </div>
     <div className="workspace-section"><div className="section-title"><h3>Received files</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
-      {inbox.length===0?<p className="hint">Files sent to your Raven username will appear here.</p>:inbox.map(item=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>From @{item.sender_username} · {formatBytes(Number(item.declared_size_bytes))} · {item.state}</span><small>Key fingerprint: {item.sender_fingerprint?.slice(0,16)}…</small></div><button className="secondary compact" onClick={()=>receive(item)} disabled={item.state!=="ready"}>Download</button></div>)}
+      {inbox.length===0?<p className="hint">Files sent to your Raven username will appear here.</p>:inbox.map(item=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>From @{item.sender_username} · {formatBytes(Number(item.declared_size_bytes))} · {item.state}</span><small>Key fingerprint: {item.sender_fingerprint?.slice(0,16)}…</small></div><button className="secondary compact" onClick={()=>receive(item)} disabled={!["ready","uploading"].includes(item.state)}>{item.state==="uploading"?"Receive live":"Download"}</button></div>)}
     </div>
     <div className="workspace-section"><div className="section-title"><h3>Sent files</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
       {sent.length===0?<p className="hint">Your sent transfers will appear here.</p>:sent.map((item:any)=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>{formatBytes(Number(item.declared_size_bytes))} · {item.state}</span></div>{["uploading","ready"].includes(item.state)?<button className="secondary compact" onClick={()=>cancelTransfer(item.id)}>Cancel</button>:<span className="state-label">{item.state}</span>}</div>)}
