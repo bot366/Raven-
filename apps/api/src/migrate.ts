@@ -1,0 +1,38 @@
+import pg from "pg";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { config } from "./config.js";
+
+const migrations=[
+  "001_stage1a.sql",
+  "002_google_registration.sql",
+  "003_stage1b_user_keys.sql",
+  "004_stage2_transfer_foundation.sql"
+];
+
+const pool=new pg.Pool({
+  connectionString:config.DATABASE_URL,
+  max:1,
+  ssl:process.env.DATABASE_SSL==="true"?{rejectUnauthorized:true}:undefined
+});
+const client=await pool.connect();
+try{
+  await client.query("SELECT pg_advisory_lock(hashtext('raven_schema_migrations'))");
+  await client.query(`CREATE TABLE IF NOT EXISTS raven_schema_migrations(
+    version text PRIMARY KEY,
+    applied_at timestamptz NOT NULL DEFAULT now()
+  )`);
+  for(const file of migrations){
+    const exists=await client.query("SELECT 1 FROM raven_schema_migrations WHERE version=$1",[file]);
+    if(exists.rowCount)continue;
+    const sql=await readFile(path.resolve(process.cwd(),"apps/api/migrations",file),"utf8");
+    console.log("Applying Raven migration:",file);
+    await client.query(sql);
+    await client.query("INSERT INTO raven_schema_migrations(version) VALUES($1)",[file]);
+  }
+  console.log("Raven database migrations are up to date.");
+}finally{
+  try{await client.query("SELECT pg_advisory_unlock(hashtext('raven_schema_migrations'))");}catch{}
+  client.release();
+  await pool.end();
+}
