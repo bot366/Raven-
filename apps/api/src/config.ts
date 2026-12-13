@@ -16,7 +16,9 @@ const schema = z.object({
   R2_ACCOUNT_ID: z.string().optional().default(""),
   R2_ACCESS_KEY_ID: z.string().optional().default(""),
   R2_SECRET_ACCESS_KEY: z.string().optional().default(""),
-  R2_BUCKET: z.string().optional().default("")
+  R2_BUCKET: z.string().optional().default(""),
+  STORAGE_DRIVER: z.enum(["local","r2"]).default("local"),
+  LOCAL_STORAGE_DIR: z.string().min(1).default("./var/raven-objects")
 });
 
 const parsed = schema.safeParse(process.env);
