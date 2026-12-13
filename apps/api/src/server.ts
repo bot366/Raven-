@@ -4,7 +4,7 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import { OAuth2Client, CodeChallengeMethod } from "google-auth-library";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual, createPublicKey, verify as verifySignature } from "node:crypto";
 import { z } from "zod";
 import { pool, transaction } from "./db.js";
 import { config, isProduction } from "./config.js";
@@ -397,36 +397,67 @@ export function buildServer() {
   });
 
 
+
+  app.get("/api/v1/keys/wrappers/password/challenge", {
+    preHandler: authenticate,
+    config: { rateLimit: { max: 10, timeWindow: "15 minutes" } }
+  }, async request => {
+    const token = createToken();
+    await pool.query(
+      "INSERT INTO auth_tokens(user_id,purpose,token_hash,expires_at) VALUES($1,'key_wrapper_update',$2,now()+interval '5 minutes')",
+      [request.authUser!.id, hashToken(token)]
+    );
+    return { challenge: token, expiresInSeconds: 300 };
+  });
+
   app.post("/api/v1/keys/wrappers/password", {
     preHandler: authenticate,
     config: { rateLimit: { max: 5, timeWindow: "1 hour" } }
   }, async (request, reply) => {
-    const parsed = z.object({ passwordWrapper: wrapperSchema }).safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: "invalid_wrapper", message: "The new password wrapper is invalid." });
+    const parsed = z.object({
+      passwordWrapper: wrapperSchema,
+      challenge: z.string().regex(/^[A-Za-z0-9_-]{40,64}$/),
+      signature: z.string().min(80).max(100)
+    }).safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_wrapper", message: "The new password wrapper or proof is invalid." });
     const wrapper = parsed.data.passwordWrapper;
     const salt = encodedBytes(wrapper.salt);
     const nonce = encodedBytes(wrapper.nonce);
     const ciphertext = encodedBytes(wrapper.ciphertext);
+    const signature = encodedBytes(parsed.data.signature);
     const kdf = wrapper.kdfParameters;
     if (wrapper.formatVersion !== 1 || wrapper.kdfAlgorithm !== "Argon2id" ||
-        salt.length !== 16 || nonce.length !== 12 || ciphertext.length < 32 ||
+        salt.length !== 16 || nonce.length !== 12 || ciphertext.length < 32 || signature.length !== 64 ||
         kdf.memorySize !== 65536 || kdf.iterations !== 3 ||
         kdf.parallelism !== 1 || kdf.hashLength !== 32) {
       return reply.code(400).send({ error: "invalid_wrapper_profile", message: "The password wrapper uses an unsupported format or KDF profile." });
     }
     const updated = await transaction(async client => {
-      const key = await client.query(
-        "SELECT id FROM user_keys WHERE user_id=$1 AND retired_at IS NULL FOR UPDATE",
-        [request.authUser!.id]
+      const proof = await client.query(
+        "SELECT t.id AS token_id,k.id AS key_id,k.signing_public_key FROM auth_tokens t JOIN user_keys k ON k.user_id=t.user_id AND k.retired_at IS NULL WHERE t.user_id=$1 AND t.token_hash=$2 AND t.purpose='key_wrapper_update' AND t.consumed_at IS NULL AND t.expires_at>now() FOR UPDATE OF t,k",
+        [request.authUser!.id, hashToken(parsed.data.challenge)]
       );
-      if (!key.rowCount) return false;
+      if (!proof.rowCount) return "CHALLENGE_INVALID";
+      const spkiPrefix = Buffer.from("302a300506032b6570032100", "hex");
+      const publicKey = createPublicKey({
+        key: Buffer.concat([spkiPrefix, Buffer.from(proof.rows[0].signing_public_key)]),
+        format: "der",
+        type: "spki"
+      });
+      const message = Buffer.from("RAVEN-KEY-WRAPPER-UPDATE-v1\\n" + parsed.data.challenge, "utf8");
+      if (!verifySignature(null, message, publicKey, signature)) return "PROOF_INVALID";
       const result = await client.query(
         "UPDATE user_key_wrappers SET format_version=1,kdf_algorithm='Argon2id',kdf_parameters=$2,salt=$3,nonce=$4,ciphertext=$5,created_at=now() WHERE user_key_id=$1 AND wrapper_type='password'",
-        [key.rows[0].id, JSON.stringify(kdf), salt, nonce, ciphertext]
+        [proof.rows[0].key_id, JSON.stringify(kdf), salt, nonce, ciphertext]
       );
-      return !!result.rowCount;
+      if (!result.rowCount) return "WRAPPER_NOT_FOUND";
+      await client.query("UPDATE auth_tokens SET consumed_at=now() WHERE id=$1",[proof.rows[0].token_id]);
+      return "UPDATED";
     });
-    if (!updated) return reply.code(404).send({ error: "encryption_identity_not_found", message: "No active encryption identity was found." });
+    if (updated === "CHALLENGE_INVALID" || updated === "PROOF_INVALID") {
+      return reply.code(401).send({ error: "key_proof_invalid", message: "Raven could not verify control of your unlocked encryption identity. Unlock again and retry." });
+    }
+    if (updated === "WRAPPER_NOT_FOUND") return reply.code(404).send({ error: "encryption_identity_not_found", message: "No active encryption identity was found." });
     return { updated: true };
   });
 
