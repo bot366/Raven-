@@ -106,9 +106,10 @@ export default function TransferDashboard({privateBundle}:{privateBundle:Private
         if(pauseRef.current){setNextChunk(index);setPaused(true);setBusy(false);return;}
         const plain=new Uint8Array(await source.slice(index*CHUNK_SIZE,Math.min(source.size,(index+1)*CHUNK_SIZE)).arrayBuffer());
         const encrypted=await encryptTransferChunk(key,id,index,plain);
+        const uploadBytes=new Uint8Array(encrypted.ciphertext.length);uploadBytes.set(encrypted.ciphertext);
         const attempt=await api("/api/v1/transfers/"+id+"/chunks/"+index+"/attempts",{},{"Idempotency-Key":crypto.randomUUID()});
         if(attempt.uploadMode==="local"){
-          const uploaded=await fetch(API+attempt.uploadUrl,{method:"PUT",credentials:"include",headers:{"Content-Type":"application/octet-stream"},body:encrypted.ciphertext});
+          const uploaded=await fetch(API+attempt.uploadUrl,{method:"PUT",credentials:"include",headers:{"Content-Type":"application/octet-stream"},body:uploadBytes.buffer});
           if(!uploaded.ok){const d=await uploaded.json().catch(()=>({}));throw new Error(d.message||"Chunk upload failed.");}
         }else{
           const uploaded=await fetch(attempt.uploadUrl,{method:"PUT",headers:attempt.requiredHeaders,body:encrypted.ciphertext});
