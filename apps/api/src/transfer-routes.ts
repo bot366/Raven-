@@ -88,9 +88,9 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
           if(!meta.rowCount)throw new Error("NOT_FOUND");
           return {...prior.rows[0],contentType:meta.rows[0].content_type};
         }
-        const c=await db.query("SELECT c.plaintext_size_bytes,c.state,t.state AS transfer_state,t.content_type FROM transfer_chunks c JOIN transfers t ON t.id=c.transfer_id WHERE c.transfer_id=$1 AND c.chunk_index=$2 AND t.owner_user_id=$3 FOR UPDATE OF c,t",[id.data,index.data,options.getUserId(request)]);
+        const c=await db.query("SELECT c.plaintext_size_bytes,c.state,t.state AS transfer_state,t.content_type,t.reservation_expires_at FROM transfer_chunks c JOIN transfers t ON t.id=c.transfer_id WHERE c.transfer_id=$1 AND c.chunk_index=$2 AND t.owner_user_id=$3 FOR UPDATE OF c,t",[id.data,index.data,options.getUserId(request)]);
         if(!c.rowCount)throw new Error("NOT_FOUND");
-        if(c.rows[0].transfer_state!=="uploading"||c.rows[0].state==="verified")throw new Error("NOT_UPLOADABLE");
+        if(c.rows[0].transfer_state!=="uploading"||c.rows[0].state==="verified"||new Date(c.rows[0].reservation_expires_at).getTime()<Date.now())throw new Error("NOT_UPLOADABLE");
         const size=Number(c.rows[0].plaintext_size_bytes)+16;
         const a=await db.query("INSERT INTO chunk_upload_attempts(id,transfer_id,chunk_index,object_key,idempotency_key,expected_size_bytes,upload_expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes') RETURNING id,expected_size_bytes,upload_expires_at",[attemptId,id.data,index.data,key,idempotency,size]);
         return {...a.rows[0],contentType:c.rows[0].content_type};
@@ -100,6 +100,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     }catch(error){
       if((error as Error).message==="NOT_FOUND")return reply.code(404).send({error:"not_found",message:"Transfer chunk not found."});
       if((error as Error).message==="NOT_UPLOADABLE")return reply.code(409).send({error:"chunk_not_uploadable",message:"This chunk is not accepting uploads."});
+      if((error as Error).message==="ATTEMPT_EXPIRED")return reply.code(410).send({error:"attempt_expired",message:"That idempotent attempt has expired. Use a new Idempotency-Key."});
       throw error;
     }
   });
@@ -111,12 +112,12 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     const owner=options.getUserId(request);
     try{
       const result=await transaction(async db=>{
-        const q=await db.query("SELECT a.*,c.state AS chunk_state,t.state AS transfer_state,t.chunk_count,t.reservation_bytes,t.owner_user_id FROM chunk_upload_attempts a JOIN transfer_chunks c ON c.transfer_id=a.transfer_id AND c.chunk_index=a.chunk_index JOIN transfers t ON t.id=a.transfer_id WHERE a.id=$1 AND a.transfer_id=$2 AND a.chunk_index=$3 FOR UPDATE OF a,c,t",[body.data.attemptId,id.data,index.data]);
+        const q=await db.query("SELECT a.*,c.state AS chunk_state,t.state AS transfer_state,t.chunk_count,t.reservation_bytes,t.reservation_expires_at,t.owner_user_id FROM chunk_upload_attempts a JOIN transfer_chunks c ON c.transfer_id=a.transfer_id AND c.chunk_index=a.chunk_index JOIN transfers t ON t.id=a.transfer_id WHERE a.id=$1 AND a.transfer_id=$2 AND a.chunk_index=$3 FOR UPDATE OF a,c,t",[body.data.attemptId,id.data,index.data]);
         if(!q.rowCount||q.rows[0].owner_user_id!==owner)throw new Error("NOT_FOUND");
         const row=q.rows[0];
         if(row.chunk_state==="verified")return {alreadyVerified:true,transferReady:row.transfer_state==="ready"};
         if(row.state!=="issued"||new Date(row.upload_expires_at).getTime()<Date.now())throw new Error("ATTEMPT_EXPIRED");
-        if(row.transfer_state!=="uploading")throw new Error("TRANSFER_CLOSED");
+        if(row.transfer_state!=="uploading"||new Date(row.reservation_expires_at).getTime()<Date.now())throw new Error("TRANSFER_CLOSED");
         await db.query("UPDATE chunk_upload_attempts SET state='verifying',expected_sha256=$2 WHERE id=$1",[row.id,body.data.sha256]);
         const acceptedKey=`raven/transfers/${id.data}/chunks/${index.data}/accepted`;
         const verified=await verifyAndPromote(row.object_key,acceptedKey,Number(row.expected_size_bytes),body.data.sha256);
