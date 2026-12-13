@@ -90,7 +90,7 @@ async function encryptBundle(bundle: PrivateBundle, keyBytes: Uint8Array, wrappe
 
 async function decryptBundle(wrapper: KeyWrapper, keyBytes: Uint8Array, wrapperType: "password" | "recovery"): Promise<PrivateBundle> {
   if (wrapper.formatVersion !== FORMAT_VERSION) throw new Error("This encryption format is not supported by this version of Raven.");
-  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"]);
+  const key = await crypto.subtle.importKey("raw", toArrayBuffer(keyBytes), "AES-GCM", false, ["decrypt"]);
   const plaintext = await crypto.subtle.decrypt({
     name: "AES-GCM",
     iv: toArrayBuffer(fromBase64(wrapper.nonce)),
