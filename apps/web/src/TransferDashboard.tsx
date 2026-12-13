@@ -108,12 +108,35 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
     }
   }
 
-  async function uploadChunks(id:string,key:Uint8Array,source:File,start:number){
+  async function resumeSavedCheckpoint(checkpoint:TransferCheckpoint){
+    if(!file)return setError("Select the original file first.");
+    if(file.name!==checkpoint.fileName||file.size!==checkpoint.fileSize||file.lastModified!==checkpoint.lastModified)return setError("Select the exact original file to resume this transfer.");
+    setError("");setNotice("");setBusy(true);setPaused(false);pauseRef.current=false;
+    try{
+      const key=await unwrapTransferFileKey(checkpoint.wrappedFileKey,privateBundle.x25519PrivateKey,checkpoint.transferId);
+      setTransferId(checkpoint.transferId);setFileKey(key);setActiveCheckpoint(checkpoint);setNextChunk(0);setProgress(0);
+      await uploadChunks(checkpoint.transferId,key,file,0,checkpoint);
+    }catch(e){setBusy(false);setError("Could not restore this transfer checkpoint: "+(e as Error).message);}
+  }
+
+  async function uploadChunks(id:string,key:Uint8Array,source:File,start:number,checkpoint:TransferCheckpoint){
     try{
       const count=Math.ceil(source.size/CHUNK_SIZE);
+      const manifest=await api("/api/v1/transfers/"+id+"/chunks");
       for(let index=start;index<count;index++){
         if(pauseRef.current){setNextChunk(index);setPaused(true);setBusy(false);return;}
         const plain=new Uint8Array(await source.slice(index*CHUNK_SIZE,Math.min(source.size,(index+1)*CHUNK_SIZE)).arrayBuffer());
+        const existing=manifest.chunks?.find((x:any)=>Number(x.chunk_index)===index);
+        if(existing?.state==="verified"){
+          const auth=await api("/api/v1/transfers/"+id+"/chunks/"+index+"/download",{});
+          const response=auth.downloadPath?await fetch(API+auth.downloadPath,{credentials:"include"}):await fetch(auth.downloadUrl);
+          if(!response.ok)throw new Error("Could not verify an already-uploaded chunk while resuming.");
+          const ciphertext=new Uint8Array(await response.arrayBuffer());
+          const recovered=await decryptTransferChunk(key,{protocolVersion:1,transferId:id,chunkIndex:index,plaintextSize:Number(existing.plaintext_size_bytes),nonce:existing.nonce,ciphertext,sha256:String(existing.ciphertext_sha256).trim()});
+          if(recovered.length!==plain.length||recovered.some((value,i)=>value!==plain[i]))throw new Error("The selected file does not match the previously uploaded file. Resume was stopped.");
+          setNextChunk(index+1);setProgress(Math.round(((index+1)/count)*100));
+          continue;
+        }
         const encrypted=await encryptTransferChunk(key,id,index,plain);
         const uploadBytes=new Uint8Array(encrypted.ciphertext.length);uploadBytes.set(encrypted.ciphertext);
         const attempt=await api("/api/v1/transfers/"+id+"/chunks/"+index+"/attempts",{},{"Idempotency-Key":crypto.randomUUID()});
