@@ -39,7 +39,7 @@ Requirements: Node.js 22+, npm 10+ and PostgreSQL 14+.
 
 1. Copy `.env.example` to `.env` and configure the database and Google OAuth values.
 2. Run `npm install`.
-3. Apply migrations 001, 002, 003 and 004 in order to a disposable local database.
+3. Run `npx tsx apps/api/src/migrate.ts` to apply migrations 001–004 to your disposable local database.
 4. Run `npm run dev` for the API.
 5. Run `npm run dev:web` for the web application.
 6. Configure `VITE_API_BASE_URL=http://localhost:4000` for local Vite development.
