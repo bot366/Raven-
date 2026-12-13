@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile, rm, readdir, stat } from "node:fs/promises"
 import path from "node:path";
 import {
   S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, CopyObjectCommand,
-  DeleteObjectCommand, ListObjectsV2Command
+  DeleteObjectCommand, ListObjectsV2Command, ListObjectVersionsCommand
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { config } from "./config.js";
@@ -152,6 +152,32 @@ export async function createDownloadUrl(key: string, expiresIn = 300) {
 export async function deleteObject(key: string) {
   const client = assertStorageConfigured();
   if (config.STORAGE_DRIVER === "local") return rm(localPath(key), { force: true });
+  if (config.STORAGE_DRIVER === "b2") {
+    // B2 buckets are versioned. Delete every version and delete marker by
+    // VersionId so a successful cleanup means ciphertext bytes are purged,
+    // not merely hidden behind a delete marker.
+    const versions: { VersionId: string }[] = [];
+    let keyMarker: string | undefined;
+    let versionIdMarker: string | undefined;
+    do {
+      const page = await client!.send(new ListObjectVersionsCommand({
+        Bucket: bucketName(), Prefix: key, KeyMarker: keyMarker, VersionIdMarker: versionIdMarker
+      }));
+      for (const item of [...(page.Versions || []), ...(page.DeleteMarkers || [])]) {
+        if (item.Key === key && item.VersionId) versions.push({ VersionId: item.VersionId });
+      }
+      keyMarker = page.IsTruncated ? page.NextKeyMarker || undefined : undefined;
+      versionIdMarker = page.IsTruncated ? page.NextVersionIdMarker || undefined : undefined;
+    } while (keyMarker || versionIdMarker);
+    for (const version of versions) {
+      await client!.send(new DeleteObjectCommand({ Bucket: bucketName(), Key: key, VersionId: version.VersionId }));
+    }
+    const remaining = await client!.send(new ListObjectVersionsCommand({ Bucket: bucketName(), Prefix: key }));
+    if ([...(remaining.Versions || []), ...(remaining.DeleteMarkers || [])].some(item => item.Key === key)) {
+      throw new Error("OBJECT_VERSION_DELETE_UNCONFIRMED");
+    }
+    return;
+  }
   await client!.send(new DeleteObjectCommand({ Bucket: bucketName(), Key: key }));
 }
 export async function listStoredObjects(prefix: string, continuationToken?: string) {
