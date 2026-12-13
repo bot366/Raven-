@@ -97,7 +97,7 @@ export function buildServer() {
   const app = Fastify({
     logger: true,
     trustProxy: isProduction && config.TRUST_PROXY ? config.TRUST_PROXY : false,
-    bodyLimit: 65536
+    bodyLimit: 8 * 1024 * 1024 + 16
   });
   const google = new OAuth2Client(
     config.GOOGLE_CLIENT_ID || undefined,
@@ -113,6 +113,7 @@ export function buildServer() {
     methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"]
   });
   app.register(rateLimit, { global: true, max: 120, timeWindow: "1 minute" });
+  app.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: 8 * 1024 * 1024 + 16 }, (_request, body, done) => done(null, body));
 
   app.addHook("onRequest", async (request, reply) => {
     if (["GET", "HEAD", "OPTIONS"].includes(request.method) || request.url.startsWith("/health")) return;
