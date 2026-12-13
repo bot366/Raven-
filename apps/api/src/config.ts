@@ -12,7 +12,11 @@ const schema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional().default(""),
   GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
   GOOGLE_REDIRECT_URI: z.string().url().optional().default("http://localhost:4000/api/v1/auth/google/callback"),
-  RAVEN_ADMIN_EMAIL: z.string().email().optional().default("")
+  RAVEN_ADMIN_EMAIL: z.string().email().optional().default(""),
+  R2_ACCOUNT_ID: z.string().optional().default(""),
+  R2_ACCESS_KEY_ID: z.string().optional().default(""),
+  R2_SECRET_ACCESS_KEY: z.string().optional().default(""),
+  R2_BUCKET: z.string().optional().default("")
 });
 
 const parsed = schema.safeParse(process.env);
