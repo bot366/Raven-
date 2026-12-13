@@ -14,7 +14,7 @@ const schema = z.object({
   GOOGLE_REDIRECT_URI: z.string().url().optional().default("http://localhost:4000/api/v1/auth/google/callback"),
   RAVEN_ADMIN_EMAIL: z.string().email().optional().default(""),
   B2_REGION: z.string().optional().default(""),
-  B2_ENDPOINT: z.string().url().optional().default(""),
+  B2_ENDPOINT: z.string().optional().default(""),
   B2_KEY_ID: z.string().optional().default(""),
   B2_APPLICATION_KEY: z.string().optional().default(""),
   B2_BUCKET: z.string().optional().default(""),
