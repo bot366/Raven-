@@ -9,6 +9,7 @@ import { z } from "zod";
 import { pool, transaction } from "./db.js";
 import { config, isProduction } from "./config.js";
 import { createToken, hashToken } from "./security.js";
+import { registerTransferRoutes } from "./transfer-routes.js";
 
 const COOKIE = isProduction ? "__Host-raven_session" : "raven_session";
 const OAUTH_STATE = isProduction ? "__Host-raven_oauth_state" : "raven_oauth_state";
@@ -417,6 +418,8 @@ export function buildServer() {
       onboardingCompleted: !!request.authUser!.onboarding_completed_at
     }
   }));
+
+  await registerTransferRoutes(app, { authenticate, getUserId: request => request.authUser!.id });
 
   app.setErrorHandler((error, request, reply) => {
     request.log.error({ error }, "Request failed");
