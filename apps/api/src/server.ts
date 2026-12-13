@@ -264,6 +264,123 @@ export function buildServer() {
     }
   });
 
+  const encodedBytes = (value: string) => Buffer.from(value, "base64");
+  const wrapperSchema = z.object({
+    formatVersion: z.literal(1),
+    kdfAlgorithm: z.enum(["Argon2id", "HKDF-SHA-256"]),
+    kdfParameters: z.record(z.string(), z.union([z.string(), z.number()])),
+    salt: z.string().min(20),
+    nonce: z.string().min(16),
+    ciphertext: z.string().min(24)
+  });
+  const keySetupSchema = z.object({
+    keyVersion: z.literal(1),
+    keyAgreementAlgorithm: z.literal("X25519"),
+    keyAgreementPublicKey: z.string().min(40),
+    signingAlgorithm: z.literal("Ed25519"),
+    signingPublicKey: z.string().min(40),
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    passwordWrapper: wrapperSchema,
+    recoveryWrapper: wrapperSchema
+  });
+
+  app.get("/api/v1/keys/me", { preHandler: authenticate }, async request => {
+    const keyResult = await pool.query(
+      "SELECT id,key_version,key_agreement_algorithm,key_agreement_public_key,signing_algorithm,signing_public_key,fingerprint,created_at FROM user_keys WHERE user_id=$1 AND retired_at IS NULL ORDER BY key_version DESC LIMIT 1",
+      [request.authUser!.id]
+    );
+    if (!keyResult.rowCount) return { hasEncryptionKey: false, key: null, wrappers: null };
+    const key = keyResult.rows[0];
+    const wrapperResult = await pool.query(
+      "SELECT wrapper_type,format_version,kdf_algorithm,kdf_parameters,salt,nonce,ciphertext FROM user_key_wrappers WHERE user_key_id=$1",
+      [key.id]
+    );
+    const wrappers = Object.fromEntries(wrapperResult.rows.map(row => [row.wrapper_type, {
+      formatVersion: row.format_version,
+      kdfAlgorithm: row.kdf_algorithm,
+      kdfParameters: row.kdf_parameters,
+      salt: Buffer.from(row.salt).toString("base64"),
+      nonce: Buffer.from(row.nonce).toString("base64"),
+      ciphertext: Buffer.from(row.ciphertext).toString("base64")
+    }]));
+    return {
+      hasEncryptionKey: true,
+      key: {
+        keyVersion: key.key_version,
+        keyAgreementAlgorithm: key.key_agreement_algorithm,
+        keyAgreementPublicKey: Buffer.from(key.key_agreement_public_key).toString("base64"),
+        signingAlgorithm: key.signing_algorithm,
+        signingPublicKey: Buffer.from(key.signing_public_key).toString("base64"),
+        fingerprint: key.fingerprint,
+        createdAt: key.created_at
+      },
+      wrappers
+    };
+  });
+
+  app.post("/api/v1/keys/setup", {
+    preHandler: authenticate,
+    config: { rateLimit: { max: 5, timeWindow: "1 hour" } }
+  }, async (request, reply) => {
+    if (!request.authUser!.username) {
+      return reply.code(409).send({ error: "onboarding_required", message: "Choose your Raven username before setting up encryption." });
+    }
+    const parsed = keySetupSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "invalid_key_setup", message: "The encryption setup data is invalid." });
+    }
+    const data = parsed.data;
+    const agreement = encodedBytes(data.keyAgreementPublicKey);
+    const signing = encodedBytes(data.signingPublicKey);
+    const passwordSalt = encodedBytes(data.passwordWrapper.salt);
+    const passwordNonce = encodedBytes(data.passwordWrapper.nonce);
+    const passwordCiphertext = encodedBytes(data.passwordWrapper.ciphertext);
+    const recoverySalt = encodedBytes(data.recoveryWrapper.salt);
+    const recoveryNonce = encodedBytes(data.recoveryWrapper.nonce);
+    const recoveryCiphertext = encodedBytes(data.recoveryWrapper.ciphertext);
+    if (agreement.length !== 32 || signing.length !== 32 ||
+        passwordSalt.length !== 16 || recoverySalt.length !== 16 ||
+        passwordNonce.length !== 12 || recoveryNonce.length !== 12 ||
+        passwordCiphertext.length < 32 || recoveryCiphertext.length < 32 ||
+        data.passwordWrapper.kdfAlgorithm !== "Argon2id" ||
+        data.recoveryWrapper.kdfAlgorithm !== "HKDF-SHA-256") {
+      return reply.code(400).send({ error: "invalid_key_material", message: "The encryption key material has invalid lengths or algorithms." });
+    }
+    try {
+      await transaction(async client => {
+        const existing = await client.query(
+          "SELECT id FROM user_keys WHERE user_id=$1 AND retired_at IS NULL FOR UPDATE",
+          [request.authUser!.id]
+        );
+        if (existing.rowCount) throw new Error("KEY_ALREADY_EXISTS");
+        const inserted = await client.query(
+          "INSERT INTO user_keys(user_id,key_version,key_agreement_algorithm,key_agreement_public_key,signing_algorithm,signing_public_key,fingerprint) VALUES($1,1,'X25519',$2,'Ed25519',$3,$4) RETURNING id",
+          [request.authUser!.id, agreement, signing, data.fingerprint]
+        );
+        const keyId = inserted.rows[0].id;
+        await client.query(
+          "INSERT INTO user_key_wrappers(user_key_id,wrapper_type,format_version,kdf_algorithm,kdf_parameters,salt,nonce,ciphertext) VALUES($1,'password',1,$2,$3,$4,$5,$6),($1,'recovery',1,$7,$8,$9,$10,$11)",
+          [
+            keyId,
+            data.passwordWrapper.kdfAlgorithm, JSON.stringify(data.passwordWrapper.kdfParameters),
+            passwordSalt, passwordNonce, passwordCiphertext,
+            data.recoveryWrapper.kdfAlgorithm, JSON.stringify(data.recoveryWrapper.kdfParameters),
+            recoverySalt, recoveryNonce, recoveryCiphertext
+          ]
+        );
+      });
+      return reply.code(201).send({ created: true, keyVersion: 1, fingerprint: data.fingerprint });
+    } catch (error) {
+      if (error instanceof Error && error.message === "KEY_ALREADY_EXISTS") {
+        return reply.code(409).send({ error: "key_already_exists", message: "An encryption identity already exists for this account." });
+      }
+      if ((error as { code?: string }).code === "23505") {
+        return reply.code(409).send({ error: "key_already_exists", message: "An encryption identity already exists for this account." });
+      }
+      throw error;
+    }
+  });
+
   app.post("/api/v1/auth/logout", { preHandler: authenticate }, async (request, reply) => {
     await pool.query("UPDATE sessions SET revoked_at=now() WHERE id=$1", [request.sessionId]);
     clearCookie(reply, COOKIE);
