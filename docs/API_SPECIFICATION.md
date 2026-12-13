@@ -40,7 +40,8 @@ Raven issues its own opaque server-managed session cookie. Existing Raven sessio
 Public-key retrieval must include key version and fingerprint. Wrapper payloads are opaque ciphertext with strict size/version validation.
 
 ## 4. Transfers
-- POST /transfers
+- POST /transfers — requires `Idempotency-Key`; body contains fileName, sizeBytes and contentType.
+- GET /transfers
 - GET /transfers
 - GET /transfers/{id}
 - GET /transfers/{id}/status
@@ -53,15 +54,18 @@ Public-key retrieval must include key version and fingerprint. Wrapper payloads 
 V1 permits one recipient. Transfer creation validates recipient/trust policy and reserves quota atomically. Expiry begins only after all chunks are verified and transfer is finalized.
 
 ## 5. Chunk operations
-- POST /transfers/{id}/chunks/{index}/attempts
-- POST /transfers/{id}/chunks/{index}/complete
+- POST /transfers/{id}/chunks/{index}/attempts — requires `Idempotency-Key`; returns a five-minute signed PUT URL for the exact expected ciphertext size.
+- POST /transfers/{id}/chunks/{index}/complete — body contains attemptId, ciphertext SHA-256 and the 96-bit AES-GCM nonce.
 - GET /transfers/{id}/chunks
 - GET /transfers/{id}/chunks/{index}/status
-- POST /transfers/{id}/chunks/{index}/download
+- POST /transfers/{id}/chunks/{index}/download — registered-recipient authorization only in this implementation pass.
 
 Upload-attempt creation returns a short-lived URL for a unique temporary object. Completion triggers independent verification and server-controlled promotion. Download authorization is available only for verified accepted chunks.
 
-## 6. Guest operations
+## 6. Cloudflare R2 implementation boundary
+The backend signs short-lived PUT requests for unique temporary attempt objects. Completion reads back and hashes the actual stored ciphertext, copies it to a server-controlled accepted object key, reads back and verifies the accepted copy, then marks the chunk verified in PostgreSQL. ETag is never treated as SHA-256. Production requires a private R2 bucket, backend-only credentials and strict application-origin CORS.
+
+## 7. Guest operations
 - POST /guest/access
 - GET /guest/transfers/{transferId}
 - POST /guest/transfers/{transferId}/chunks/{index}/download
@@ -69,21 +73,21 @@ Upload-attempt creation returns a short-lived URL for a unique temporary object.
 
 Guest access credential is supplied from the URL fragment by the client and exchanged for a short-lived transfer-scoped guest session. The decryption secret is separate and never sent to the server. Check revocation/expiry for each authorization.
 
-## 7. Notifications
+## 8. Notifications
 - GET /notifications
 - GET /notifications/unread-count
 - PATCH /notifications/{notificationId}/read
 - POST /notifications/read-all
 - GET/PATCH /notifications/preferences
 
-## 8. Storage
+## 9. Storage
 - GET /storage/usage
 - GET /storage/usage/history
 - GET /storage/quota
 
 Reservations are atomic; actual usage is based on encrypted bytes; release follows confirmed deletion.
 
-## 9. Administration
+## 10. Administration
 Base path /api/v1/admin:
 - GET /dashboard
 - GET /users and GET /users/{userId}
@@ -101,5 +105,5 @@ Base path /api/v1/admin:
 
 Super Administrator and Support Administrator permissions are enforced server-side. Administrative APIs never expose plaintext or bypass E2EE.
 
-## 10. Cross-cutting requirements
+## 11. Cross-cutting requirements
 Rate limit authentication, username selection, key operations, guest access and presign endpoints. Validate idempotency keys. Return no new authorization after expiry/revocation. Detailed request/response schemas live in the focused API contract documents.
