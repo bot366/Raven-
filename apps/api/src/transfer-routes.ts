@@ -1,0 +1,145 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { pool, transaction } from "./db.js";
+import { assertStorageConfigured, createUploadUrl, verifyAndPromote } from "./storage.js";
+
+type Options = {
+  authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+  getUserId: (request: FastifyRequest) => string;
+};
+const CHUNK_SIZE=8*1024*1024;
+const MAX_FILE=500*1024*1024;
+const createSchema=z.object({
+  fileName:z.string().trim().min(1).max(255).refine(v=>!/[\\/\\0]/.test(v)),
+  sizeBytes:z.number().int().positive().max(MAX_FILE),
+  contentType:z.string().max(127).default("application/octet-stream")
+});
+const completeSchema=z.object({
+  attemptId:z.string().uuid(),
+  sha256:z.string().regex(/^[a-f0-9]{64}$/i),
+  nonce:z.string().regex(/^[A-Za-z0-9+/]{16}$/)
+});
+
+export async function registerTransferRoutes(app:FastifyInstance,options:Options){
+  const auth={preHandler:options.authenticate as any};
+
+  app.post("/api/v1/transfers",auth,async(request,reply)=>{
+    const parsed=createSchema.safeParse(request.body);
+    if(!parsed.success)return reply.code(400).send({error:"invalid_transfer",message:"Check the file name and size. V1 supports files up to 500 MB."});
+    const owner=options.getUserId(request),{fileName,sizeBytes,contentType}=parsed.data;
+    const count=Math.ceil(sizeBytes/CHUNK_SIZE),reserve=sizeBytes+count*16;
+    try{
+      const transfer=await transaction(async db=>{
+        await db.query("INSERT INTO usage_accounts(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING",[owner]);
+        const q=await db.query("SELECT a.committed_bytes,a.reserved_bytes,p.active_storage_bytes,p.max_file_bytes FROM usage_accounts a JOIN users u ON u.id=a.user_id JOIN plans p ON p.id=u.plan_id WHERE a.user_id=$1 FOR UPDATE OF a",[owner]);
+        if(!q.rowCount)throw new Error("ACCOUNT_MISSING");
+        const usage=q.rows[0];
+        if(sizeBytes>Number(usage.max_file_bytes))throw new Error("FILE_LIMIT");
+        if(Number(usage.committed_bytes)+Number(usage.reserved_bytes)+reserve>Number(usage.active_storage_bytes))throw new Error("QUOTA_LIMIT");
+        const t=await db.query("INSERT INTO transfers(owner_user_id,state,file_name,declared_size_bytes,chunk_size_bytes,chunk_count,content_type,reservation_bytes,reservation_expires_at) VALUES($1,'uploading',$2,$3,$4,$5,$6,$7,now()+interval '24 hours') RETURNING id,state,chunk_count,created_at",[owner,fileName,sizeBytes,CHUNK_SIZE,count,contentType,reserve]);
+        for(let i=0;i<count;i++){
+          const plain=Math.min(CHUNK_SIZE,sizeBytes-i*CHUNK_SIZE);
+          await db.query("INSERT INTO transfer_chunks(transfer_id,chunk_index,plaintext_size_bytes) VALUES($1,$2,$3)",[t.rows[0].id,i,plain]);
+        }
+        await db.query("UPDATE usage_accounts SET reserved_bytes=reserved_bytes+$2,updated_at=now() WHERE user_id=$1",[owner,reserve]);
+        await db.query("INSERT INTO usage_records(user_id,transfer_id,operation,bytes,idempotency_key) VALUES($1,$2,'reserve',$3,$4)",[owner,t.rows[0].id,reserve,`transfer:${t.rows[0].id}:reserve`]);
+        return t.rows[0];
+      });
+      return reply.code(201).send({transferId:transfer.id,state:transfer.state,chunkSize:CHUNK_SIZE,chunkCount:transfer.chunk_count,createdAt:transfer.created_at});
+    }catch(error){
+      const code=(error as Error).message;
+      if(code==="FILE_LIMIT")return reply.code(413).send({error:"file_too_large",message:"This file exceeds your plan limit."});
+      if(code==="QUOTA_LIMIT")return reply.code(409).send({error:"quota_exceeded",message:"There is not enough available storage quota."});
+      if(code==="ACCOUNT_MISSING")return reply.code(404).send({error:"account_not_found",message:"Account not found."});
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/transfers",auth,async request=>{
+    const r=await pool.query("SELECT id,state,file_name,declared_size_bytes,encrypted_size_bytes,chunk_count,created_at,completed_at,expires_at FROM transfers WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 100",[options.getUserId(request)]);
+    return {transfers:r.rows};
+  });
+
+  app.post("/api/v1/transfers/:transferId/chunks/:index/attempts",auth,async(request,reply)=>{
+    const params=request.params as any;
+    const id=z.string().uuid().safeParse(params.transferId),index=z.coerce.number().int().min(0).safeParse(params.index);
+    if(!id.success||!index.success)return reply.code(400).send({error:"invalid_chunk",message:"Invalid transfer or chunk identifier."});
+    try{assertStorageConfigured();}catch{return reply.code(503).send({error:"storage_not_configured",message:"Raven storage is not configured yet."});}
+    const attemptId=randomUUID(),key=`raven/transfers/${id.data}/chunks/${index.data}/attempts/${attemptId}`;
+    try{
+      const record=await transaction(async db=>{
+        const c=await db.query("SELECT c.plaintext_size_bytes,c.state,t.state AS transfer_state,t.content_type FROM transfer_chunks c JOIN transfers t ON t.id=c.transfer_id WHERE c.transfer_id=$1 AND c.chunk_index=$2 AND t.owner_user_id=$3 FOR UPDATE OF c,t",[id.data,index.data,options.getUserId(request)]);
+        if(!c.rowCount)throw new Error("NOT_FOUND");
+        if(c.rows[0].transfer_state!=="uploading"||c.rows[0].state==="verified")throw new Error("NOT_UPLOADABLE");
+        const size=Number(c.rows[0].plaintext_size_bytes)+16;
+        const a=await db.query("INSERT INTO chunk_upload_attempts(id,transfer_id,chunk_index,object_key,expected_size_bytes,upload_expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '5 minutes') RETURNING id,expected_size_bytes,upload_expires_at",[attemptId,id.data,index.data,key,size]);
+        return {...a.rows[0],contentType:c.rows[0].content_type};
+      });
+      const uploadUrl=await createUploadUrl(key,record.contentType,300);
+      return reply.code(201).send({attemptId:record.id,uploadUrl,expiresAt:record.upload_expires_at,expectedCiphertextBytes:record.expected_size_bytes,requiredHeaders:{"Content-Type":record.contentType}});
+    }catch(error){
+      if((error as Error).message==="NOT_FOUND")return reply.code(404).send({error:"not_found",message:"Transfer chunk not found."});
+      if((error as Error).message==="NOT_UPLOADABLE")return reply.code(409).send({error:"chunk_not_uploadable",message:"This chunk is not accepting uploads."});
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/transfers/:transferId/chunks/:index/complete",auth,async(request,reply)=>{
+    const p=request.params as any,id=z.string().uuid().safeParse(p.transferId),index=z.coerce.number().int().min(0).safeParse(p.index),body=completeSchema.safeParse(request.body);
+    if(!id.success||!index.success||!body.success)return reply.code(400).send({error:"invalid_completion",message:"Provide a valid attempt ID, 96-bit nonce and SHA-256 digest."});
+    try{assertStorageConfigured();}catch{return reply.code(503).send({error:"storage_not_configured",message:"Raven storage is not configured yet."});}
+    const owner=options.getUserId(request);
+    try{
+      const result=await transaction(async db=>{
+        const q=await db.query("SELECT a.*,c.state AS chunk_state,t.state AS transfer_state,t.chunk_count,t.reservation_bytes,t.owner_user_id FROM chunk_upload_attempts a JOIN transfer_chunks c ON c.transfer_id=a.transfer_id AND c.chunk_index=a.chunk_index JOIN transfers t ON t.id=a.transfer_id WHERE a.id=$1 AND a.transfer_id=$2 AND a.chunk_index=$3 FOR UPDATE OF a,c,t",[body.data.attemptId,id.data,index.data]);
+        if(!q.rowCount||q.rows[0].owner_user_id!==owner)throw new Error("NOT_FOUND");
+        const row=q.rows[0];
+        if(row.chunk_state==="verified")return {alreadyVerified:true,transferReady:row.transfer_state==="ready"};
+        if(row.state!=="issued"||new Date(row.upload_expires_at).getTime()<Date.now())throw new Error("ATTEMPT_EXPIRED");
+        if(row.transfer_state!=="uploading")throw new Error("TRANSFER_CLOSED");
+        await db.query("UPDATE chunk_upload_attempts SET state='verifying',expected_sha256=$2 WHERE id=$1",[row.id,body.data.sha256]);
+        const acceptedKey=`raven/transfers/${id.data}/chunks/${index.data}/accepted`;
+        const verified=await verifyAndPromote(row.object_key,acceptedKey,Number(row.expected_size_bytes),body.data.sha256);
+        await db.query("UPDATE transfer_chunks SET state='verified',ciphertext_size_bytes=$3,ciphertext_sha256=$4,nonce=$5,accepted_object_key=$6,verified_at=now() WHERE transfer_id=$1 AND chunk_index=$2",[id.data,index.data,verified.size,verified.sha256,body.data.nonce,acceptedKey]);
+        await db.query("UPDATE chunk_upload_attempts SET state='accepted',verified_size_bytes=$2,verified_sha256=$3,verified_at=now() WHERE id=$1",[row.id,verified.size,verified.sha256]);
+        const count=await db.query("SELECT count(*)::int AS n FROM transfer_chunks WHERE transfer_id=$1 AND state='verified'",[id.data]);
+        let ready=false;
+        if(Number(count.rows[0].n)===Number(row.chunk_count)){
+          const total=await db.query("SELECT COALESCE(sum(ciphertext_size_bytes),0)::bigint AS n FROM transfer_chunks WHERE transfer_id=$1",[id.data]);
+          const bytes=Number(total.rows[0].n);
+          await db.query("UPDATE transfers SET state='ready',encrypted_size_bytes=$2,completed_at=now(),expires_at=now()+interval '24 hours',updated_at=now() WHERE id=$1",[id.data,bytes]);
+          await db.query("UPDATE usage_accounts SET reserved_bytes=reserved_bytes-$2,committed_bytes=committed_bytes+$3,updated_at=now() WHERE user_id=$1",[owner,Number(row.reservation_bytes),bytes]);
+          await db.query("INSERT INTO usage_records(user_id,transfer_id,operation,bytes,idempotency_key) VALUES($1,$2,'commit',$3,$4),($1,$2,'release_reservation',$5,$6)",[owner,id.data,bytes,`transfer:${id.data}:commit`,Number(row.reservation_bytes),`transfer:${id.data}:reservation-release`]);
+          ready=true;
+        }
+        return {alreadyVerified:false,transferReady:ready,verifiedSize:verified.size,verifiedSha256:verified.sha256};
+      });
+      return {success:true,...result};
+    }catch(error){
+      const code=(error as Error).message;
+      if(code==="NOT_FOUND")return reply.code(404).send({error:"not_found",message:"Upload attempt not found."});
+      if(code==="ATTEMPT_EXPIRED")return reply.code(410).send({error:"attempt_expired",message:"Create a fresh upload attempt."});
+      if(code==="TRANSFER_CLOSED")return reply.code(409).send({error:"transfer_closed",message:"Transfer is no longer accepting chunks."});
+      if(code==="OBJECT_SIZE_MISMATCH"||code==="OBJECT_HASH_MISMATCH"||code==="PROMOTED_OBJECT_VERIFICATION_FAILED")return reply.code(422).send({error:"object_verification_failed",message:"The uploaded ciphertext failed independent verification."});
+      request.log.error({error:code},"Chunk verification failed");
+      return reply.code(502).send({error:"storage_verification_failed",message:"Raven could not verify this chunk. Retry with a new upload attempt."});
+    }
+  });
+
+  app.get("/api/v1/transfers/:transferId/chunks",auth,async(request,reply)=>{
+    const id=z.string().uuid().safeParse((request.params as any).transferId);
+    if(!id.success)return reply.code(400).send({error:"invalid_transfer",message:"Invalid transfer identifier."});
+    const t=await pool.query("SELECT id,state,chunk_count FROM transfers WHERE id=$1 AND owner_user_id=$2",[id.data,options.getUserId(request)]);
+    if(!t.rowCount)return reply.code(404).send({error:"not_found",message:"Transfer not found."});
+    const c=await pool.query("SELECT chunk_index,plaintext_size_bytes,ciphertext_size_bytes,ciphertext_sha256,nonce,state,verified_at FROM transfer_chunks WHERE transfer_id=$1 ORDER BY chunk_index",[id.data]);
+    return {transferId:id.data,state:t.rows[0].state,chunkCount:t.rows[0].chunk_count,chunks:c.rows};
+  });
+
+  app.get("/api/v1/storage/usage",auth,async request=>{
+    const owner=options.getUserId(request);
+    await pool.query("INSERT INTO usage_accounts(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING",[owner]);
+    const q=await pool.query("SELECT committed_bytes,reserved_bytes FROM usage_accounts WHERE user_id=$1",[owner]);
+    return {committedBytes:Number(q.rows[0].committed_bytes),reservedBytes:Number(q.rows[0].reserved_bytes)};
+  });
+}
