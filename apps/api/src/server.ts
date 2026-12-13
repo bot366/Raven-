@@ -419,7 +419,7 @@ export function buildServer() {
     }
   }));
 
-  await registerTransferRoutes(app, { authenticate, getUserId: request => request.authUser!.id });
+  void registerTransferRoutes(app, { authenticate, getUserId: request => request.authUser!.id });
 
   app.setErrorHandler((error, request, reply) => {
     request.log.error({ error }, "Request failed");
