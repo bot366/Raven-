@@ -7,10 +7,11 @@ Raven Works is a web application for secure, resumable large-file transfers over
 ## Current status
 
 - Stage 0 architecture and API contracts are documented in [docs/](docs/README.md).
-- Stage 1a implementation is underway on `raven-v1-stage1a-auth`.
-- The current branch contains the React + TypeScript web workspace, Fastify + TypeScript API, initial PostgreSQL authentication migration, invite-only account flow, email verification, secure sessions, password reset, administrator bootstrap and CI checks.
-- Stage 1a is not complete until integration testing against PostgreSQL and email delivery is completed.
-- Stage 1b browser key management and encryption are deliberately not included and require separate approval.
+- Google account authentication and username onboarding are being implemented on `raven-v1-google-registration`.
+- Anyone can register with Google; after authentication they choose a unique Raven username.
+- Raven creates its own server-managed session. Existing Raven sessions do not depend on a live Google token.
+- Browser encryption keys and the file-transfer engines are not yet implemented.
+- This branch is a feature proposal and is not deployed or merged to main.
 
 ## Core requirements
 
@@ -34,14 +35,14 @@ Raven Works is a web application for secure, resumable large-file transfers over
 
 Requirements: Node.js 22+, npm 10+ and PostgreSQL 14+.
 
-1. Copy `.env.example` to `.env` and configure `DATABASE_URL`.
+1. Copy `.env.example` to `.env` and configure the database and Google OAuth values.
 2. Run `npm install`.
-3. Apply `apps/api/migrations/001_stage1a.sql` to a disposable local database.
+3. Apply `apps/api/migrations/001_stage1a.sql` and then `apps/api/migrations/002_google_registration.sql` to a disposable local database.
 4. Run `npm run dev` for the API.
 5. Run `npm run dev:web` for the web application.
 6. Configure `VITE_API_BASE_URL` to point to the API origin.
 
-See [Stage 1a implementation notes](docs/STAGE_1A_IMPLEMENTATION.md) and [environment setup](docs/ENVIRONMENT_AND_DEPLOYMENT.md).
+See [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) and [Stage 1a implementation notes](docs/STAGE_1A_IMPLEMENTATION.md).
 
 ## Documentation
 
@@ -50,7 +51,7 @@ Start with [docs/DESIGN.md](docs/DESIGN.md), then review the [database](docs/DAT
 ## Development safety
 
 - Never commit .env files, credentials, session cookies or user files.
-- Do not change the default branch, production database, storage bucket or Render configuration without explicit approval.
+- Do not change the default branch, production database, storage bucket or deployment configuration without explicit approval.
 - Use feature branches and pull requests.
 - Stage migrations against a disposable test database first.
 - The cryptographic protocol and R2 promotion behavior require independent technical validation before production.
