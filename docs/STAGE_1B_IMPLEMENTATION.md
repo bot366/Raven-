@@ -16,7 +16,8 @@ Stage 1b adds the user's encryption identity after Google account onboarding. Go
 5. Raven displays a 12-word recovery phrase once and requires the user to confirm it before setup completes.
 6. The browser uploads public keys, fingerprint and ciphertext wrappers. It never uploads private key bytes, the encryption password, recovery phrase or derived wrapping keys.
 7. Returning users enter their encryption password to unlock locally. If unavailable, they may use the recovery phrase to restore local access and create a new password wrapper.
-8. Locking clears unlocked key material from application memory. Browser restart requires another unlock.
+8. Locking clears unlocked key material from application state. Browser restart requires another unlock. A 15-minute inactivity timer also locks the identity.
+9. Recovery unlock immediately offers a new encryption password. The browser re-wraps the same private keys locally, verifies the new wrapper, then proves possession of the Ed25519 signing key against a one-time server challenge before the API replaces the password wrapper.
 
 ## Proposed wrapper format
 
