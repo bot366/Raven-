@@ -13,7 +13,7 @@ Raven Works is a web application for secure, resumable large-file transfers over
 - Stage 1b browser encryption identity, Stage 2–4 transfer/storage foundations and an initial registered-recipient transfer workspace are on `raven-v1-test-ready`.
 - A local persistent-disk storage adapter is included so you can test without Cloudflare. R2 remains an optional storage driver.
 - Render + Neon deployment instructions are in [docs/RENDER_NEON_DEPLOYMENT.md](docs/RENDER_NEON_DEPLOYMENT.md).
-- This is a test-ready feature branch, not a production-approved release; restart-resume, live transfer, guest delivery and durable cleanup still need completion.
+- This is a test-ready feature branch, not a production-approved release; live transfer, guest delivery, notifications and admin tools still need completion.
 
 ## Core requirements
 
