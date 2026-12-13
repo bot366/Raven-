@@ -1,5 +1,5 @@
 import { pool, transaction } from "./db.js";
-import { deleteObject } from "./storage.js";
+import { deleteObject, listStoredObjects, storageDriver } from "./storage.js";
 
 export async function runCleanupCycle(){
   await pool.query("UPDATE cleanup_jobs SET status='failed',run_after=now() WHERE status='running' AND created_at<now()-interval '15 minutes'");
@@ -52,11 +52,75 @@ export async function runCleanupCycle(){
       await pool.query("UPDATE cleanup_jobs SET status='failed',run_after=now()+make_interval(mins=>LEAST(60,GREATEST(1,attempts*2))),last_error_code=$2 WHERE id=$1",[job.id,(error as Error).name||"cleanup_error"]);
     }
   }
+
+  const objectJobs=await transaction(async client=>{
+    const q=await client.query(`SELECT id,object_key FROM cleanup_jobs
+      WHERE job_type='delete_object' AND status IN ('queued','failed') AND run_after<=now()
+      ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 25`);
+    for(const job of q.rows)await client.query("UPDATE cleanup_jobs SET status='running',attempts=attempts+1 WHERE id=$1",[job.id]);
+    return q.rows as {id:string;object_key:string}[];
+  });
+  for(const job of objectJobs){
+    try{
+      if(job.object_key)await deleteObject(job.object_key);
+      await pool.query("UPDATE cleanup_jobs SET status='done',completed_at=now(),last_error_code=NULL WHERE id=$1",[job.id]);
+    }catch(error){
+      await pool.query("UPDATE cleanup_jobs SET status='failed',run_after=now()+make_interval(mins=>LEAST(60,GREATEST(1,attempts*2))),last_error_code=$2 WHERE id=$1",[job.id,(error as Error).name||"object_delete_error"]);
+    }
+  }
+}
+
+export async function runStorageReconciliation(){
+  if(storageDriver()==="local")return {skipped:true,reason:"local_storage"};
+  const run=await pool.query("INSERT INTO reconciliation_runs(status) VALUES('running') RETURNING id");
+  const runId=run.rows[0].id as string;
+  let scanned=0;
+  let orphaned=0;
+  let missing=0;
+  try{
+    const expectedResult=await pool.query(`SELECT object_key FROM chunk_upload_attempts
+      WHERE state IN ('issued','uploaded','verifying') AND upload_expires_at>now()
+      UNION SELECT accepted_object_key AS object_key FROM transfer_chunks
+      WHERE state='verified' AND accepted_object_key IS NOT NULL`);
+    const expected=new Set<string>(expectedResult.rows.map(row=>String(row.object_key)));
+    const found=new Set<string>();
+    let token:string|undefined;
+    do{
+      const page=await listStoredObjects("raven/transfers/",token);
+      for(const item of page.Contents||[]){
+        if(!item.Key)continue;
+        scanned++;
+        found.add(item.Key);
+        if(!expected.has(item.Key)){
+          const existing=await pool.query(`SELECT 1 FROM cleanup_jobs WHERE job_type='delete_object' AND object_key=$1 AND status IN ('queued','running') LIMIT 1`,[item.Key]);
+          if(!existing.rowCount){
+            await pool.query("INSERT INTO cleanup_jobs(object_key,job_type,status) VALUES($1,'delete_object','queued')",[item.Key]);
+            orphaned++;
+          }
+        }
+      }
+      token=page.IsTruncated?page.NextContinuationToken||undefined:undefined;
+    }while(token);
+    for(const key of expected)if(!found.has(key))missing++;
+    await pool.query(
+      "UPDATE reconciliation_runs SET completed_at=now(),status='completed',scanned_objects=$2,discrepancy_count=$3,summary=$4 WHERE id=$1",
+      [runId,scanned,orphaned+missing,JSON.stringify({orphanedObjectsQueued:orphaned,missingExpectedObjects:missing})]
+    );
+    return {scanned,orphaned,missing};
+  }catch(error){
+    await pool.query("UPDATE reconciliation_runs SET completed_at=now(),status='failed',scanned_objects=$2,discrepancy_count=$3,summary=$4 WHERE id=$1",
+      [runId,scanned,orphaned+missing,JSON.stringify({errorCode:(error as Error).name||"reconciliation_error"})]);
+    throw error;
+  }
 }
 
 export function startCleanupWorker(log:{error:(obj:unknown,message?:string)=>void}){
   const run=()=>runCleanupCycle().catch(error=>log.error({error},"Raven cleanup cycle failed"));
+  const reconcile=()=>runStorageReconciliation().catch(error=>log.error({error},"Raven storage reconciliation failed"));
   void run();
-  const timer=setInterval(run,60_000);
-  timer.unref();
+  void reconcile();
+  const cleanupTimer=setInterval(run,60_000);
+  cleanupTimer.unref();
+  const reconcileTimer=setInterval(reconcile,6*60*60*1000);
+  reconcileTimer.unref();
 }
