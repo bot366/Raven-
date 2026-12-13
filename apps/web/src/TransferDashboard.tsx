@@ -103,7 +103,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
       }catch(e){setError((e as Error).message);setBusy(false);}
     }else if(transferId&&fileKey){
       setError("");setBusy(true);setPaused(false);pauseRef.current=false;
-      if(!activeCheckpoint)throw new Error("The local resume checkpoint is missing. Start a new transfer.");
+      if(!activeCheckpoint){setBusy(false);setError("The local resume checkpoint is missing. Start a new transfer.");return;}
       await uploadChunks(transferId,fileKey,file,nextChunk,activeCheckpoint);
     }
   }
@@ -144,7 +144,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
           const uploaded=await fetch(API+attempt.uploadUrl,{method:"PUT",credentials:"include",headers:{"Content-Type":"application/octet-stream"},body:uploadBytes.buffer});
           if(!uploaded.ok){const d=await uploaded.json().catch(()=>({}));throw new Error(d.message||"Chunk upload failed.");}
         }else{
-          const uploaded=await fetch(attempt.uploadUrl,{method:"PUT",headers:attempt.requiredHeaders,body:encrypted.ciphertext});
+          const uploaded=await fetch(attempt.uploadUrl,{method:"PUT",headers:attempt.requiredHeaders,body:uploadBytes.buffer});
           if(!uploaded.ok)throw new Error("Cloud storage rejected a chunk. Try again.");
         }
         await api("/api/v1/transfers/"+id+"/chunks/"+index+"/complete",{attemptId:attempt.attemptId,sha256:encrypted.sha256,nonce:encrypted.nonce});
@@ -154,7 +154,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
       setBusy(false);setPaused(false);setFile(null);setFileKey(null);setTransferId(null);setNextChunk(0);
       await refresh();
     }catch(e){
-      setError((e as Error).message+" Your progress in this tab is kept where possible; choose Resume to retry the current chunk.");
+      setError((e as Error).message+" Your encrypted resume checkpoint is saved in this browser. Select the same file to continue.");
       setBusy(false);setPaused(true);setNextChunk(v=>v);
     }
   }
