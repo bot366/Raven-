@@ -494,6 +494,76 @@ export function buildServer() {
     }
   }));
 
+  const requireAdmin = (request: FastifyRequest, reply: FastifyReply, minimum: "support_admin" | "super_admin" = "support_admin") => {
+    const role = request.authUser?.role;
+    const allowed = minimum === "super_admin" ? role === "super_admin" : role === "super_admin" || role === "support_admin";
+    if (!allowed) {
+      reply.code(403).send({ error: "admin_required", message: "You do not have permission to access this admin function." });
+      return false;
+    }
+    return true;
+  };
+
+  app.get("/api/v1/admin/overview", { preHandler: authenticate }, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
+    const [users, transfers, storage, cleanup] = await Promise.all([
+      pool.query("SELECT count(*)::int AS total,count(*) FILTER (WHERE status='active')::int AS active,count(*) FILTER (WHERE status='suspended')::int AS suspended FROM users"),
+      pool.query("SELECT count(*)::int AS total,count(*) FILTER (WHERE state='uploading')::int AS uploading,count(*) FILTER (WHERE state='ready')::int AS ready FROM transfers"),
+      pool.query("SELECT COALESCE(sum(committed_bytes),0)::bigint AS committed_bytes,COALESCE(sum(reserved_bytes),0)::bigint AS reserved_bytes FROM usage_accounts"),
+      pool.query("SELECT count(*)::int AS failed FROM cleanup_jobs WHERE status='failed'")
+    ]);
+    return {
+      users: users.rows[0],
+      transfers: transfers.rows[0],
+      storage: { committedBytes: Number(storage.rows[0].committed_bytes), reservedBytes: Number(storage.rows[0].reserved_bytes) },
+      failedCleanupJobs: cleanup.rows[0].failed
+    };
+  });
+
+  app.get("/api/v1/admin/users", { preHandler: authenticate }, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
+    const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: "invalid_limit", message: "The user-list limit is invalid." });
+    const result = await pool.query(
+      "SELECT u.id,u.email,u.username,u.role,u.status,u.created_at,p.name AS plan_name,COALESCE(a.committed_bytes,0)::bigint AS committed_bytes,COALESCE(a.reserved_bytes,0)::bigint AS reserved_bytes FROM users u JOIN plans p ON p.id=u.plan_id LEFT JOIN usage_accounts a ON a.user_id=u.id ORDER BY u.created_at DESC LIMIT $1",
+      [query.data.limit]
+    );
+    return { users: result.rows };
+  });
+
+  app.get("/api/v1/admin/audit", { preHandler: authenticate }, async (request, reply) => {
+    if (!requireAdmin(request, reply, "super_admin")) return;
+    const result = await pool.query(
+      "SELECT a.id,a.action,a.target_type,a.target_id,a.metadata,a.created_at,u.username AS actor_username FROM admin_audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.created_at DESC LIMIT 100"
+    );
+    return { entries: result.rows };
+  });
+
+  app.post("/api/v1/admin/users/:userId/status", { preHandler: authenticate }, async (request, reply) => {
+    if (!requireAdmin(request, reply, "super_admin")) return;
+    const params = z.object({ userId: z.string().uuid() }).safeParse(request.params);
+    const body = z.object({ status: z.enum(["active", "suspended"]) }).safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_admin_action", message: "The account status request is invalid." });
+    if (params.data.userId === request.authUser!.id) return reply.code(409).send({ error: "self_change_blocked", message: "You cannot change your own account status." });
+    const result = await transaction(async db => {
+      const target = await db.query("SELECT id,role,status FROM users WHERE id=$1 FOR UPDATE", [params.data.userId]);
+      if (!target.rowCount) return "NOT_FOUND";
+      if (target.rows[0].role === "super_admin") return "PROTECTED_ADMIN";
+      await db.query("UPDATE users SET status=$2,updated_at=now() WHERE id=$1", [params.data.userId, body.data.status]);
+      if (body.data.status === "suspended") {
+        await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", [params.data.userId]);
+      }
+      await db.query(
+        "INSERT INTO admin_audit_logs(actor_user_id,action,target_type,target_id,metadata) VALUES($1,$2,'user',$3,$4)",
+        [request.authUser!.id, body.data.status === "suspended" ? "user.suspended" : "user.reactivated", params.data.userId, JSON.stringify({ previousStatus: target.rows[0].status })]
+      );
+      return "UPDATED";
+    });
+    if (result === "NOT_FOUND") return reply.code(404).send({ error: "user_not_found", message: "The account was not found." });
+    if (result === "PROTECTED_ADMIN") return reply.code(403).send({ error: "protected_admin", message: "A Super Administrator account cannot be changed through this endpoint." });
+    return { updated: true, status: body.data.status };
+  });
+
   void registerTransferRoutes(app, { authenticate, getUserId: request => request.authUser!.id });
 
   app.setErrorHandler((error, request, reply) => {
