@@ -44,3 +44,27 @@ textarea:focus{border-color:#9bb9ec;box-shadow:0 0 0 3px #9bb9ec22}
 .fingerprint span{font-size:11px;color:#9eacc0}
 .fingerprint code{font-size:12px;line-height:1.7;overflow-wrap:anywhere;color:#d9e6fa}
 @media(max-width:520px){.recovery-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.crypto-card{padding:16px}}
+
+
+.transfer-workspace{margin-top:26px;padding:22px;border:1px solid #344964;border-radius:18px;background:#111d2e}
+.workspace-heading,.section-title,.progress-label{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.workspace-heading h2{font-size:22px;margin:6px 0}
+.storage-pill,.state-label{font-size:11px;color:#b8c9e6;background:#243750;padding:7px 10px;border-radius:999px;white-space:nowrap}
+.transfer-form{display:grid;gap:15px;padding:18px 0;border-top:1px solid #2a3b55;border-bottom:1px solid #2a3b55;margin-top:16px}
+.inline-field{display:flex;gap:8px}
+.inline-field input{min-width:0}
+.compact{width:auto!important;padding:10px 13px;margin:0!important;white-space:nowrap}
+.recipient-preview{display:grid;gap:7px;padding:13px;border:1px solid #3b5270;border-radius:10px;background:#172840}
+.recipient-preview span,.recipient-preview small{font-size:11px;color:#91a9c7}
+.recipient-preview code{font-size:11px;overflow-wrap:anywhere;color:#d9e5fa}
+.progress-area{display:grid;gap:8px}
+.progress-track{height:8px;border-radius:20px;background:#273850;overflow:hidden}
+.progress-track span{display:block;height:100%;background:#91b5ed;transition:width .2s}
+.progress-label{font-size:11px;color:#9eacc0}
+.workspace-section{margin-top:22px}
+.workspace-section h3{font-size:14px;margin:0}
+.transfer-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid #293a52}
+.transfer-row>div{display:grid;gap:5px;min-width:0}
+.transfer-row b{font-size:13px;overflow-wrap:anywhere}
+.transfer-row span,.transfer-row small{font-size:11px;color:#91a2ba}
+@media(max-width:520px){.transfer-workspace{padding:16px}.transfer-row{align-items:flex-start}.workspace-heading{align-items:flex-start}}
