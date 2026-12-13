@@ -152,10 +152,10 @@ export async function unlockWithPassword(password: string, wrapper: KeyWrapper) 
 }
 
 export async function unlockWithRecoveryPhrase(phrase: string, wrapper: KeyWrapper) {
-  const normalized = phrase.trim().toLowerCase().replace(/\\s+/g, " ");
+  const normalized = phrase.trim().toLowerCase().replace(/\s+/g, " ");
   if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase.");
   const salt = fromBase64(wrapper.salt);
-  const key = await recoveryKey(phrase.trim().toLowerCase().replace(/\s+/g, " "), salt);
+  const key = await recoveryKey(normalized, salt);
   return decryptBundle(wrapper, key, "recovery");
 }
 
