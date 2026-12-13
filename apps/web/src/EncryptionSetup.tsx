@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   createEncryptionIdentity,
   createPasswordWrapper,
+  signWrapperUpdateChallenge,
   unlockWithPassword,
   unlockWithRecoveryPhrase,
   verifyPrivateBundle,
@@ -181,11 +182,12 @@ export default function EncryptionSetup() {
       const wrapper = await createPasswordWrapper(privateBundle, newPassword);
       const verified = await unlockWithPassword(newPassword, wrapper);
       verifyPrivateBundle(verified, record.key.keyAgreementPublicKey, record.key.signingPublicKey);
-      await api("/api/v1/keys/wrappers/password", { passwordWrapper: wrapper });
-      setRecord({ ...record, wrappers: { ...record.wrappers, password: wrapper } });
+      const challengeData = await api("/api/v1/keys/wrappers/password/challenge");
+      const signature = signWrapperUpdateChallenge(privateBundle, challengeData.challenge);
+      await api("/api/v1/keys/wrappers/password", { passwordWrapper: wrapper, challenge: challengeData.challenge, signature });
+      setRecord({ ...record, wrappers: { ...(record.wrappers ?? {}), password: wrapper } });
       setNewPassword("");
       setConfirmNewPassword("");
-      setNotice("");
       setPhase("ready");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not update your encryption password.");
