@@ -4,8 +4,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install && npm run build
-    preDeployCommand: npm run migrate --workspace @raven/api
-    startCommand: npm run start --workspace @raven/api
+    startCommand: npm run migrate --workspace @raven/api && npm run start --workspace @raven/api
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
