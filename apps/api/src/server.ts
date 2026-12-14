@@ -5,6 +5,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { OAuth2Client, CodeChallengeMethod } from "google-auth-library";
 import { createHash, randomBytes, timingSafeEqual, createPublicKey, verify as verifySignature } from "node:crypto";
 import { z } from "zod";
@@ -116,7 +117,8 @@ export function buildServer() {
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
   });
   app.register(rateLimit, { global: true, max: 120, timeWindow: "1 minute" });
-  app.register(fastifyStatic, { root: path.resolve(process.cwd(), "apps/web/dist"), prefix: "/", wildcard: false });
+  const frontendDist = fileURLToPath(new URL("../../web/dist/", import.meta.url));
+  app.register(fastifyStatic, { root: frontendDist, prefix: "/", wildcard: false });
   app.get("/", async (_request, reply) => reply.sendFile("index.html"));
   app.get("/*", async (request, reply) => {
     if (request.url.startsWith("/api/")) return reply.code(404).send({ error: "not_found", message: "API route not found." });
