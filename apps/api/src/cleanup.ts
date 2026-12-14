@@ -91,8 +91,8 @@ export async function runStorageReconciliation(){
       pool.query("SELECT accepted_object_key AS object_key FROM transfer_chunks WHERE state='verified' AND accepted_object_key IS NOT NULL")
     ]);
     const expected=new Set<string>([
-      ...attemptResult.rows.map(row=>String(row.object_key)),
-      ...acceptedResult.rows.map(row=>String(row.object_key))
+      ...attemptResult.rows.map((row: { object_key: string })=>String(row.object_key)),
+      ...acceptedResult.rows.map((row: { object_key: string })=>String(row.object_key))
     ]);
     const expectedAccepted=new Set<string>(acceptedResult.rows.map(row=>String(row.object_key)));
     const found=new Set<string>();
