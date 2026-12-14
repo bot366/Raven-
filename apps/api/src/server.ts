@@ -306,7 +306,7 @@ export function buildServer() {
       "SELECT wrapper_type,format_version,kdf_algorithm,kdf_parameters,salt,nonce,ciphertext FROM user_key_wrappers WHERE user_key_id=$1",
       [key.id]
     );
-    const wrappers = Object.fromEntries(wrapperResult.rows.map(row => [row.wrapper_type, {
+    const wrappers = Object.fromEntries(wrapperResult.rows.map((row: { wrapper_type: string; format_version: number; kdf_algorithm: string; kdf_parameters: Record<string, unknown>; salt: Buffer; nonce: Buffer; ciphertext: Buffer }) => [row.wrapper_type, {
       formatVersion: row.format_version,
       kdfAlgorithm: row.kdf_algorithm,
       kdfParameters: row.kdf_parameters,
