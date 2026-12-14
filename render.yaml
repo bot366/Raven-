@@ -2,7 +2,7 @@ services:
   - type: web
     name: raven-works
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm install && npm run build
     preDeployCommand: npm run migrate --workspace @raven/api
     startCommand: npm run start --workspace @raven/api
