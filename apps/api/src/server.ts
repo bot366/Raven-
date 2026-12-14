@@ -119,7 +119,6 @@ export function buildServer() {
   app.register(rateLimit, { global: true, max: 120, timeWindow: "1 minute" });
   const frontendDist = fileURLToPath(new URL("../../web/dist/", import.meta.url));
   app.register(fastifyStatic, { root: frontendDist, prefix: "/", wildcard: false });
-  app.get("/", async (_request, reply) => reply.sendFile("index.html"));
   app.get("/*", async (request, reply) => {
     if (request.url.startsWith("/api/")) return reply.code(404).send({ error: "not_found", message: "API route not found." });
     return reply.sendFile("index.html");
