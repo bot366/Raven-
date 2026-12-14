@@ -36,6 +36,17 @@ async function api(path: string, body?: unknown) {
   return data;
 }
 
+
+function PasswordField(props: React.InputHTMLAttributes<HTMLInputElement>) {
+  const [visible, setVisible] = useState(false);
+  return <div className="password-field">
+    <input {...props} type={visible ? "text" : "password"} />
+    <button className="password-toggle" type="button" aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible} onClick={() => setVisible(value => !value)}>
+      {visible ? "Hide" : "Show"}
+    </button>
+  </div>;
+}
+
 function normalizePhrase(value: string) {
   return value.trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 }
@@ -207,10 +218,10 @@ export default function EncryptionSetup({ onUnlocked }: { onUnlocked?: (bundle: 
       <p className="muted">This password is separate from Google. Raven uses it only in your browser to unlock your private encryption keys.</p>
       <form onSubmit={beginSetup}>
         <label>Encryption password
-          <input type="password" autoComplete="new-password" minLength={12} value={password} onChange={event => setPassword(event.target.value)} required />
+          <PasswordField autoComplete="new-password" minLength={12} value={password} onChange={event => setPassword(event.target.value)} required />
         </label>
         <label>Confirm encryption password
-          <input type="password" autoComplete="new-password" minLength={12} value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required />
+          <PasswordField autoComplete="new-password" minLength={12} value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required />
         </label>
         <p className="hint">Use at least 12 characters. This is not your Google password.</p>
         <button disabled={busy}>{busy ? "Creating keys…" : "Create encryption identity"}</button>
@@ -250,7 +261,7 @@ export default function EncryptionSetup({ onUnlocked }: { onUnlocked?: (bundle: 
           </label>
         ) : (
           <label>Encryption password
-            <input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
+            <PasswordField autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
           </label>
         )}
         <button disabled={busy}>{busy ? "Unlocking…" : "Unlock encryption"}</button>
@@ -268,10 +279,10 @@ export default function EncryptionSetup({ onUnlocked }: { onUnlocked?: (bundle: 
       <p className="muted">Raven has recovered your keys locally. Choose a new password to replace the old password wrapper. The private keys themselves do not change.</p>
       <form onSubmit={saveNewPassword}>
         <label>New encryption password
-          <input type="password" autoComplete="new-password" minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} required />
+          <PasswordField autoComplete="new-password" minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} required />
         </label>
         <label>Confirm new encryption password
-          <input type="password" autoComplete="new-password" minLength={12} value={confirmNewPassword} onChange={event => setConfirmNewPassword(event.target.value)} required />
+          <PasswordField autoComplete="new-password" minLength={12} value={confirmNewPassword} onChange={event => setConfirmNewPassword(event.target.value)} required />
         </label>
         <button disabled={busy}>{busy ? "Updating wrapper…" : "Save new password"}</button>
       </form>
