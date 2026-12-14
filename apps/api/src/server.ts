@@ -241,7 +241,33 @@ export function buildServer() {
       setSessionCookie(reply, sessionToken);
       return reply.redirect(frontendPath(user.username ? "/dashboard" : "/onboarding"));
     } catch (error) {
-      request.log.warn({ error: error instanceof Error ? error.message : "Google OAuth failed" }, "Google sign-in failed");
+      const oauthError = error as {
+        message?: string;
+        code?: string;
+        response?: {
+          status?: number;
+          data?: { error?: string; error_description?: string };
+        };
+      };
+      const googleErrorCode = oauthError.response?.data?.error;
+      const safeGoogleErrorCodes = new Set([
+        "invalid_client", "invalid_grant", "unauthorized_client",
+        "invalid_request", "invalid_scope", "access_denied"
+      ]);
+      request.log.warn({
+        error: oauthError.message || "Google OAuth failed",
+        code: oauthError.code,
+        httpStatus: oauthError.response?.status,
+        googleError: googleErrorCode && safeGoogleErrorCodes.has(googleErrorCode)
+          ? googleErrorCode
+          : undefined,
+        googleErrorDescription: oauthError.response?.data?.error_description
+          ?.replace(/[\\r\\n\\t]/g, " ")
+          .slice(0, 240),
+        clientIdPresent: !!config.GOOGLE_CLIENT_ID,
+        clientSecretPresent: !!config.GOOGLE_CLIENT_SECRET,
+        redirectUri: config.GOOGLE_REDIRECT_URI
+      }, "Google sign-in failed");
       const reason = error instanceof Error && error.message === "GOOGLE_ACCOUNT_CONFLICT"
         ? "google_account_conflict"
         : error instanceof Error && error.message === "ACCOUNT_UNAVAILABLE"
