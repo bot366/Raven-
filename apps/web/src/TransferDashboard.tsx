@@ -140,14 +140,19 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
   }
 
   async function uploadChunks(id:string,key:Uint8Array,source:File,start:number,checkpoint:TransferCheckpoint){
+    let stage = "checking the transfer";
+    let activeChunk = start + 1;
     try{
       const count=Math.ceil(source.size/CHUNK_SIZE);
       const manifest=await api("/api/v1/transfers/"+id+"/chunks");
       for(let index=start;index<count;index++){
+        activeChunk = index + 1;
         if(pauseRef.current){setNextChunk(index);setPaused(true);setBusy(false);return;}
+        stage = "reading file chunk " + activeChunk;
         const plain=new Uint8Array(await source.slice(index*CHUNK_SIZE,Math.min(source.size,(index+1)*CHUNK_SIZE)).arrayBuffer());
         const existing=manifest.chunks?.find((x:any)=>Number(x.chunk_index)===index);
         if(existing?.state==="verified"){
+          stage = "verifying previously uploaded chunk " + activeChunk;
           const auth=await api("/api/v1/transfers/"+id+"/chunks/"+index+"/download",{});
           const response=auth.downloadPath?await fetch(API+auth.downloadPath,{credentials:"include"}):await fetch(auth.downloadUrl);
           if(!response.ok)throw new Error("Could not verify an already-uploaded chunk while resuming.");
@@ -157,9 +162,12 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
           setNextChunk(index+1);setProgress(Math.round(((index+1)/count)*100));
           continue;
         }
+        stage = "encrypting chunk " + activeChunk;
         const encrypted=await encryptTransferChunk(key,id,index,plain);
         const uploadBytes=new Uint8Array(encrypted.ciphertext.length);uploadBytes.set(encrypted.ciphertext);
+        stage = "requesting upload authorization for chunk " + activeChunk;
         const attempt=await api("/api/v1/transfers/"+id+"/chunks/"+index+"/attempts",{},{"Idempotency-Key":crypto.randomUUID()});
+        stage = "uploading chunk " + activeChunk;
         if(attempt.uploadMode==="local"){
           const uploaded=await fetch(API+attempt.uploadUrl,{method:"PUT",credentials:"include",headers:{"Content-Type":"application/octet-stream"},body:uploadBytes.buffer});
           if(!uploaded.ok){const d=await uploaded.json().catch(()=>({}));throw new Error(d.message||"Chunk upload failed.");}
@@ -167,9 +175,11 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
           const uploaded=await fetch(attempt.uploadUrl,{method:"PUT",headers:attempt.requiredHeaders,body:uploadBytes.buffer});
           if(!uploaded.ok)throw new Error("Cloud storage rejected a chunk. Try again.");
         }
+        stage = "verifying uploaded chunk " + activeChunk;
         await api("/api/v1/transfers/"+id+"/chunks/"+index+"/complete",{attemptId:attempt.attemptId,sha256:encrypted.sha256,nonce:encrypted.nonce});
         setNextChunk(index+1);setProgress(Math.round(((index+1)/count)*100));
       }
+      stage = "finishing the transfer";
       await deleteCheckpoint(id);
       setCheckpoints(v=>v.filter(x=>x.transferId!==id));
       setActiveCheckpoint(null);
@@ -177,8 +187,9 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
       setBusy(false);setPaused(false);setFile(null);setFileKey(null);setTransferId(null);setNextChunk(0);
       await refresh();
     }catch(e){
-      setError((e as Error).message+" Your encrypted resume checkpoint is saved in this browser. Select the same file to continue.");
-      setBusy(false);setPaused(true);setNextChunk(v=>v);
+      const reason = e instanceof Error ? e.message : "Unknown browser or network error.";
+      setError("Raven stopped while " + stage + " (chunk " + activeChunk + " of " + Math.ceil(source.size/CHUNK_SIZE) + "): " + reason + " Your encrypted resume checkpoint is saved in this browser. Select the same file to continue.");
+      setBusy(false);setPaused(true);
     }
   }
 
