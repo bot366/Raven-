@@ -87,7 +87,8 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
         let guestKeys:{privateKey:string;publicKey:string}|null=null;
         let guestToken="";
         if(recipientMode==="registered"){
-          await api("/api/v1/trusted-keys",{userId:recipient!.userId,keyVersion:recipient!.keyVersion,fingerprint:recipient!.fingerprint});        }else{
+          await api("/api/v1/trusted-keys",{userId:recipient!.userId,keyVersion:recipient!.keyVersion,fingerprint:recipient!.fingerprint});
+        }else{
           guestKeys=createGuestRecipientKeys();
           guestToken=createGuestAccessToken();
         }
