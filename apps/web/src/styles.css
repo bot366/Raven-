@@ -93,3 +93,16 @@ label{display:grid;gap:8px;font-size:13px;color:var(--text)}form{display:grid;ga
 .transfer-filter-list{display:flex;gap:7px;flex-wrap:wrap}
 .transfer-filter{border:1px solid var(--border);border-radius:999px;padding:7px 11px;background:var(--surface);color:var(--muted);font-size:10px;font-weight:700}
 .transfer-filter.active{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+
+
+/* Raven flight upload progress */
+.raven-progress-area{gap:10px}
+.raven-flight-track{height:42px;position:relative;border-radius:999px;background:var(--surface-soft);border:1px solid var(--border);overflow:hidden}
+.raven-flight-track:after{content:"";position:absolute;left:12px;right:12px;top:50%;border-top:1px dashed var(--muted-2);opacity:.28}
+.raven-flight-trail{position:absolute;left:0;bottom:0;height:3px;background:var(--accent);transition:width .35s ease;z-index:1}
+.raven-flight-bird{position:absolute;top:3px;z-index:2;font-size:25px;line-height:32px;transform:translateX(-50%);filter:drop-shadow(0 2px 2px #0002);animation:raven-glide 1.35s ease-in-out infinite}
+.raven-flight-spark{position:absolute;top:11px;color:var(--accent);font-size:12px;opacity:.65;animation:raven-sparkle 1.8s ease-in-out infinite}
+.raven-spark-one{left:24%}.raven-spark-two{left:72%;animation-delay:.7s}
+@keyframes raven-glide{0%,100%{translate:0 1px;rotate:-5deg}50%{translate:0 -5px;rotate:4deg}}
+@keyframes raven-sparkle{0%,100%{opacity:.15;scale:.7}50%{opacity:.8;scale:1.15}}
+@media(prefers-reduced-motion:reduce){.raven-flight-bird,.raven-flight-spark{animation:none}.raven-flight-trail{transition:none}}
