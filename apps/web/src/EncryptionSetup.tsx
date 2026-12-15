@@ -10,7 +10,7 @@ import {
   type PrivateBundle
 } from "./crypto";
 
-const API = (import.meta as any).env.VITE_API_BASE_URL || "http://localhost:4000";
+const API = (import.meta as any).env.VITE_API_BASE_URL ?? ((import.meta as any).env.DEV ? "http://localhost:4000" : "");
 
 type KeyRecord = {
   keyVersion: number;
@@ -36,11 +36,22 @@ async function api(path: string, body?: unknown) {
   return data;
 }
 
+
+function PasswordField(props: React.InputHTMLAttributes<HTMLInputElement>) {
+  const [visible, setVisible] = useState(false);
+  return <div className="password-field">
+    <input {...props} type={visible ? "text" : "password"} />
+    <button className="password-toggle" type="button" aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible} onClick={() => setVisible(value => !value)}>
+      {visible ? "Hide" : "Show"}
+    </button>
+  </div>;
+}
+
 function normalizePhrase(value: string) {
   return value.trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 }
 
-export default function EncryptionSetup() {
+export default function EncryptionSetup({ onUnlocked }: { onUnlocked?: (bundle: PrivateBundle | null) => void }) {
   const [record, setRecord] = useState<KeyResponse | null>(null);
   const [phase, setPhase] = useState<"loading" | "setup" | "confirm" | "unlock" | "resetPassword" | "ready">("loading");
   const [password, setPassword] = useState("");
@@ -66,6 +77,8 @@ export default function EncryptionSetup() {
         setPhase("setup");
       });
   }, []);
+
+  useEffect(() => { onUnlocked?.(privateBundle); }, [privateBundle, onUnlocked]);
 
   useEffect(() => {
     if (!privateBundle) return;
@@ -200,18 +213,18 @@ export default function EncryptionSetup() {
 
   if (phase === "setup") return (
     <section className="crypto-card">
-      <p className="eyebrow">STAGE 1B · ENCRYPTION SETUP</p>
-      <h2>Protect your files with your own keys.</h2>
-      <p className="muted">This password is separate from Google. Raven uses it only in your browser to unlock your private encryption keys.</p>
+      <p className="eyebrow">FILE PROTECTION SETUP</p>
+      <h2>Set up private file protection.</h2>
+      <p className="muted">Raven creates and manages your encryption keys automatically in this browser. This separate password protects access to them; it is not your Google password.</p>
       <form onSubmit={beginSetup}>
         <label>Encryption password
-          <input type="password" autoComplete="new-password" minLength={12} value={password} onChange={event => setPassword(event.target.value)} required />
+          <PasswordField autoComplete="new-password" minLength={12} value={password} onChange={event => setPassword(event.target.value)} required />
         </label>
         <label>Confirm encryption password
-          <input type="password" autoComplete="new-password" minLength={12} value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required />
+          <PasswordField autoComplete="new-password" minLength={12} value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required />
         </label>
         <p className="hint">Use at least 12 characters. This is not your Google password.</p>
-        <button disabled={busy}>{busy ? "Creating keys…" : "Create encryption identity"}</button>
+        <button disabled={busy}>{busy ? "Setting up…" : "Enable file protection"}</button>
       </form>
       {error && <p className="error">{error}</p>}
     </section>
@@ -238,9 +251,9 @@ export default function EncryptionSetup() {
 
   if (phase === "unlock" && record?.key) return (
     <section className="crypto-card">
-      <p className="eyebrow">ENCRYPTION LOCKED</p>
-      <h2>Unlock your Raven keys.</h2>
-      <p className="muted">Your private keys are encrypted. They are unlocked locally and are not sent to Raven.</p>
+      <p className="eyebrow">FILE PROTECTION LOCKED</p>
+      <h2>Unlock file protection.</h2>
+      <p className="muted">Your file-protection data is locked. Unlock it locally to send and receive files; it is never sent to Raven.</p>
       <form onSubmit={unlock}>
         {useRecovery ? (
           <label>12-word recovery phrase
@@ -248,10 +261,10 @@ export default function EncryptionSetup() {
           </label>
         ) : (
           <label>Encryption password
-            <input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
+            <PasswordField autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
           </label>
         )}
-        <button disabled={busy}>{busy ? "Unlocking…" : "Unlock encryption"}</button>
+        <button disabled={busy}>{busy ? "Unlocking…" : "Unlock Raven"}</button>
       </form>
       <button className="link" type="button" onClick={() => { setUseRecovery(!useRecovery); setError(""); }}>Use {useRecovery ? "encryption password" : "recovery phrase"} instead</button>
       {error && <p className="error">{error}</p>}
@@ -261,17 +274,17 @@ export default function EncryptionSetup() {
 
   if (phase === "resetPassword" && privateBundle) return (
     <section className="crypto-card">
-      <p className="eyebrow">UPDATE ENCRYPTION PASSWORD</p>
-      <h2>Set a new encryption password.</h2>
-      <p className="muted">Raven has recovered your keys locally. Choose a new password to replace the old password wrapper. The private keys themselves do not change.</p>
+      <p className="eyebrow">UPDATE PROTECTION PASSWORD</p>
+      <h2>Set a new protection password.</h2>
+      <p className="muted">Your recovery phrase restored access to your file protection. Choose a new password for future unlocks.</p>
       <form onSubmit={saveNewPassword}>
         <label>New encryption password
-          <input type="password" autoComplete="new-password" minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} required />
+          <PasswordField autoComplete="new-password" minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} required />
         </label>
         <label>Confirm new encryption password
-          <input type="password" autoComplete="new-password" minLength={12} value={confirmNewPassword} onChange={event => setConfirmNewPassword(event.target.value)} required />
+          <PasswordField autoComplete="new-password" minLength={12} value={confirmNewPassword} onChange={event => setConfirmNewPassword(event.target.value)} required />
         </label>
-        <button disabled={busy}>{busy ? "Updating wrapper…" : "Save new password"}</button>
+        <button disabled={busy}>{busy ? "Updating…" : "Save new password"}</button>
       </form>
       <button className="link" type="button" onClick={() => { setPhase("ready"); setError(""); }}>Not now</button>
       {error && <p className="error">{error}</p>}
@@ -281,13 +294,13 @@ export default function EncryptionSetup() {
   return (
     <section className="crypto-card">
       <div className="crypto-heading">
-        <div><p className="eyebrow">ENCRYPTION READY</p><h2>Your private keys are unlocked.</h2></div>
+        <div><p className="eyebrow">ENCRYPTION READY</p><h2>File protection is ready.</h2></div>
         <span className="status-dot" aria-label="Unlocked" />
       </div>
-      <p className="muted">Your encryption identity is active in this browser tab. Lock it when you finish. Closing or refreshing the tab will require another unlock.</p>
+      <p className="muted">Raven has unlocked file protection in this browser tab. Lock it when you finish. Closing or refreshing the tab will require another unlock.</p>
       {record?.key && <div className="fingerprint"><span>Key fingerprint · v{record.key.keyVersion}</span><code>{record.key.fingerprint.match(/.{1,4}/g)?.join(" ")}</code></div>}
-      <button className="secondary" onClick={() => { setPhase("resetPassword"); setError(""); }}>Change encryption password</button>
-      <button className="secondary" onClick={() => { setPrivateBundle(null); setPhase("unlock"); setError(""); }}>Lock encryption</button>
+      <button className="secondary" onClick={() => { setPhase("resetPassword"); setError(""); }}>Change protection password</button>
+      <button className="secondary" onClick={() => { setPrivateBundle(null); setPhase("unlock"); setError(""); }}>Lock file protection</button>
       {!privateBundle && <p className="hint">Your keys are locked.</p>}
     </section>
   );

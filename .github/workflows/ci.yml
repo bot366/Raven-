@@ -1,9 +1,9 @@
 name: CI
 on:
   push:
-    branches: [main, raven-v1-stage1a-auth, raven-v1-google-registration, raven-v1-stage1b-encryption, raven-v1-stages2-4-build]
+    branches: [main, raven-v1-stage1a-auth, raven-v1-google-registration, raven-v1-stage1b-encryption, raven-v1-stages2-4-build, raven-v1-test-ready]
   pull_request:
-# Validate migrations 001–004, builds, dependency audit and browser crypto protocol tests.
+# Validate migrations 001–005, builds, dependency audit and browser crypto protocol tests.
 # Keep this workflow enabled on the Stage 2–4 feature branch.
 # Encryption tests include recovery rewrapping and Ed25519 challenge proofs.
 jobs:
@@ -38,9 +38,6 @@ jobs:
           node-version: 22
       - run: npm install
       - run: npm audit --audit-level=high
-      - run: psql "$DATABASE_URL" -f apps/api/migrations/001_stage1a.sql
-      - run: psql "$DATABASE_URL" -f apps/api/migrations/002_google_registration.sql
-      - run: psql "$DATABASE_URL" -f apps/api/migrations/003_stage1b_user_keys.sql
-      - run: psql "$DATABASE_URL" -f apps/api/migrations/004_stage2_transfer_foundation.sql
       - run: npm run build
+      - run: npm run migrate --workspace @raven/api
       - run: npm test

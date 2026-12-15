@@ -1,4 +1,3 @@
-BEGIN;
 
 ALTER TABLE users
   ALTER COLUMN password_hash DROP NOT NULL,
@@ -11,4 +10,3 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_unique
   ON users(lower(username)) WHERE username IS NOT NULL;
 
-COMMIT;

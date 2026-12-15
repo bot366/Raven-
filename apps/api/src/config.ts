@@ -13,10 +13,17 @@ const schema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
   GOOGLE_REDIRECT_URI: z.string().url().optional().default("http://localhost:4000/api/v1/auth/google/callback"),
   RAVEN_ADMIN_EMAIL: z.string().email().optional().default(""),
+  B2_REGION: z.string().trim().optional().default(""),
+  B2_ENDPOINT: z.string().trim().optional().default(""),
+  B2_KEY_ID: z.string().trim().optional().default(""),
+  B2_APPLICATION_KEY: z.string().trim().optional().default(""),
+  B2_BUCKET: z.string().trim().optional().default(""),
   R2_ACCOUNT_ID: z.string().optional().default(""),
   R2_ACCESS_KEY_ID: z.string().optional().default(""),
   R2_SECRET_ACCESS_KEY: z.string().optional().default(""),
-  R2_BUCKET: z.string().optional().default("")
+  R2_BUCKET: z.string().optional().default(""),
+  STORAGE_DRIVER: z.enum(["local", "b2", "r2"]).default("local"),
+  LOCAL_STORAGE_DIR: z.string().min(1).default("./var/raven-objects")
 });
 
 const parsed = schema.safeParse(process.env);
@@ -30,8 +37,21 @@ if (parsed.data.NODE_ENV === "production") {
   if (!process.env.GOOGLE_REDIRECT_URI?.trim() || !parsed.data.GOOGLE_REDIRECT_URI.startsWith("https://")) {
     throw new Error("GOOGLE_REDIRECT_URI must be explicitly configured as an HTTPS callback URL in production.");
   }
-  if (!parsed.data.R2_ACCOUNT_ID || !parsed.data.R2_ACCESS_KEY_ID || !parsed.data.R2_SECRET_ACCESS_KEY || !parsed.data.R2_BUCKET) {
-    throw new Error("R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET are required in production.");
+  if (parsed.data.STORAGE_DRIVER === "b2" && (
+    !parsed.data.B2_REGION || !parsed.data.B2_KEY_ID || !parsed.data.B2_APPLICATION_KEY || !parsed.data.B2_BUCKET
+  )) {
+    throw new Error("B2_REGION, B2_KEY_ID, B2_APPLICATION_KEY and B2_BUCKET are required when STORAGE_DRIVER=b2.");
+  }
+  if (parsed.data.B2_ENDPOINT && !parsed.data.B2_ENDPOINT.startsWith("https://")) {
+    throw new Error("B2_ENDPOINT must use HTTPS.");
+  }
+  if (parsed.data.STORAGE_DRIVER === "r2" && (
+    !parsed.data.R2_ACCOUNT_ID || !parsed.data.R2_ACCESS_KEY_ID || !parsed.data.R2_SECRET_ACCESS_KEY || !parsed.data.R2_BUCKET
+  )) {
+    throw new Error("R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET are required when STORAGE_DRIVER=r2.");
+  }
+  if (parsed.data.STORAGE_DRIVER === "local" && !parsed.data.LOCAL_STORAGE_DIR.startsWith("/")) {
+    throw new Error("LOCAL_STORAGE_DIR must be an absolute path in production; attach a persistent disk.");
   }
 }
 
