@@ -64,7 +64,7 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
         [userId, hashToken(d.challenge)]
       );
       if (!proof.rowCount) return "CHALLENGE_INVALID";
-      const message = Buffer.from("RAVEN-DEVICE-ENROLL-v1\\n" + d.challenge + "\\n" + d.fingerprint, "utf8");
+      const message = Buffer.from("RAVEN-DEVICE-ENROLL-v1\n" + d.challenge + "\n" + d.fingerprint, "utf8");
       if (!verifySignature(null, message, ed25519Key(Buffer.from(proof.rows[0].signing_public_key)), signature)) return "PROOF_INVALID";
       const key = await client.query(
         "SELECT key_version FROM user_keys WHERE user_id=$1 AND retired_at IS NULL",
