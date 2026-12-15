@@ -36,7 +36,6 @@ export default function EncryptionSetup({ userId, onUnlocked }: {
 
   useEffect(() => {
     let active = true;
-    let currentBundle: PrivateBundle | null = null;
 
     const prepare = async () => {
       try {
@@ -48,7 +47,6 @@ export default function EncryptionSetup({ userId, onUnlocked }: {
             const cached = await loadDeviceBundle(userId, data.key.fingerprint);
             if (cached) {
               verifyPrivateBundle(cached, data.key.keyAgreementPublicKey, data.key.signingPublicKey);
-              currentBundle = cached;
               if (active) {
                 onUnlocked?.(cached);
                 setStatus("File transfers are ready.");
@@ -71,7 +69,6 @@ export default function EncryptionSetup({ userId, onUnlocked }: {
         await api("/api/v1/keys/setup", generated.payload);
         const fingerprint = generated.payload.fingerprint;
         await saveDeviceBundle(userId, fingerprint, generated.privateBundle);
-        currentBundle = generated.privateBundle;
         if (active) {
           onUnlocked?.(generated.privateBundle);
           setStatus("File transfers are ready.");
@@ -89,7 +86,6 @@ export default function EncryptionSetup({ userId, onUnlocked }: {
     void prepare();
     return () => {
       active = false;
-      currentBundle = null;
     };
   }, [userId, onUnlocked]);
 
