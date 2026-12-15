@@ -417,7 +417,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
   });
 
   app.post("/api/v1/trusted-keys",auth,async(request,reply)=>{
-    const body=z.object({userId:z.string().uuid(),keyVersion:z.number().int().positive(),fingerprint:z.string().regex(/^[a-f0-9]{64}$/)}).safeParse(request.body);
+    const body=z.object({userId:z.string().uuid(),keyVersion:z.number().int().positive(),fingerprint:z.string().regex(/^[a-f0-9]{64}$/),replace:z.boolean().optional()}).safeParse(request.body);
     if(!body.success)return reply.code(400).send({error:"invalid_trusted_key",message:"Trusted key details are invalid."});
     const key=await pool.query("SELECT fingerprint FROM user_keys WHERE user_id=$1 AND key_version=$2",[body.data.userId,body.data.keyVersion]);
     if(!key.rowCount||key.rows[0].fingerprint!==body.data.fingerprint)return reply.code(409).send({error:"fingerprint_mismatch",message:"The key fingerprint no longer matches."});
@@ -427,14 +427,18 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
       const existing=await db.query("SELECT key_version,fingerprint FROM trusted_keys WHERE owner_user_id=$1 AND trusted_user_id=$2 AND revoked_at IS NULL FOR UPDATE",[owner,body.data.userId]);
       if(existing.rowCount){
         const trusted=existing.rows[0];
-        if(Number(trusted.key_version)!==body.data.keyVersion||trusted.fingerprint!==body.data.fingerprint)return "KEY_CHANGED";
+        if(Number(trusted.key_version)!==body.data.keyVersion||trusted.fingerprint!==body.data.fingerprint){
+          if(!body.data.replace)return "KEY_CHANGED";
+          await db.query("UPDATE trusted_keys SET key_version=$3,fingerprint=$4,accepted_at=now() WHERE owner_user_id=$1 AND trusted_user_id=$2 AND revoked_at IS NULL",[owner,body.data.userId,body.data.keyVersion,body.data.fingerprint]);
+          return "REPLACED";
+        }
         return "ALREADY_TRUSTED";
       }
       await db.query("INSERT INTO trusted_keys(owner_user_id,trusted_user_id,key_version,fingerprint) VALUES($1,$2,$3,$4)",[owner,body.data.userId,body.data.keyVersion,body.data.fingerprint]);
       return "TRUSTED";
     });
     if(result==="KEY_CHANGED")return reply.code(409).send({error:"trusted_key_changed",message:"This person's encryption key has changed. Raven stopped the transfer to protect your files."});
-    return reply.code(result==="TRUSTED"?201:200).send({trusted:true,firstSeen:result==="TRUSTED"});
+    return reply.code(result==="TRUSTED"?201:200).send({trusted:true,firstSeen:result==="TRUSTED",replaced:result==="REPLACED"});
   });
 
   app.get("/api/v1/notifications",auth,async request=>{
