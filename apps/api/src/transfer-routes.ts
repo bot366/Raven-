@@ -99,6 +99,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     const idempotency=request.headers["idempotency-key"];
     if(typeof idempotency!=="string"||idempotency.length<16||idempotency.length>128)return reply.code(400).send({error:"idempotency_key_required",message:"Send an Idempotency-Key header for this upload attempt."});
     const attemptId=randomUUID(),key=`raven/transfers/${id.data}/chunks/${index.data}/attempts/${attemptId}`;
+    let authorizationStage="database";
     try{
       const record=await transaction(async db=>{
         const prior=await db.query("SELECT id,object_key,expected_size_bytes,upload_expires_at,state FROM chunk_upload_attempts WHERE transfer_id=$1 AND chunk_index=$2 AND idempotency_key=$3",[id.data,index.data,idempotency]);
@@ -115,15 +116,35 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
         const a=await db.query("INSERT INTO chunk_upload_attempts(id,transfer_id,chunk_index,object_key,idempotency_key,expected_size_bytes,upload_expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes') RETURNING id,expected_size_bytes,upload_expires_at",[attemptId,id.data,index.data,key,idempotency,size]);
         return {...a.rows[0],contentType:c.rows[0].content_type};
       });
+      authorizationStage="storage_url_signing";
       const uploadUrl=storageDriver()!=="local"
         ? await createUploadUrl(record.object_key,record.contentType,Number(record.expected_size_bytes),300)
         : `/api/v1/transfers/${id.data}/chunks/${index.data}/attempts/${record.id}/content`;
       return reply.code(201).send({attemptId:record.id,uploadUrl,uploadMode:storageDriver(),expiresAt:record.upload_expires_at,expectedCiphertextBytes:record.expected_size_bytes,requiredHeaders:{"Content-Type":record.contentType}});
     }catch(error){
-      if((error as Error).message==="NOT_FOUND")return reply.code(404).send({error:"not_found",message:"Transfer chunk not found."});
-      if((error as Error).message==="NOT_UPLOADABLE")return reply.code(409).send({error:"chunk_not_uploadable",message:"This chunk is not accepting uploads."});
-      if((error as Error).message==="ATTEMPT_EXPIRED")return reply.code(410).send({error:"attempt_expired",message:"That idempotent attempt has expired. Use a new Idempotency-Key."});
-      throw error;
+      const code=(error as Error)?.message;
+      if(code==="NOT_FOUND")return reply.code(404).send({error:"not_found",message:"Transfer chunk not found."});
+      if(code==="NOT_UPLOADABLE")return reply.code(409).send({error:"chunk_not_uploadable",message:"This chunk is not accepting uploads."});
+      if(code==="ATTEMPT_EXPIRED")return reply.code(410).send({error:"attempt_expired",message:"That idempotent attempt has expired. Use a new Idempotency-Key."});
+      const detail=error instanceof Error?error.message:String(code||"Unknown error");
+      const metadata=(error as any)?.$metadata;
+      request.log.error({
+        err:error,
+        stage:authorizationStage,
+        transferId:id.data,
+        chunkIndex:index.data,
+        errorName:(error as any)?.name,
+        errorCode:(error as any)?.Code||(error as any)?.code,
+        errorMessage:detail,
+        httpStatus:metadata?.httpStatusCode,
+        storageRequestId:metadata?.requestId
+      },"Upload authorization failed");
+      return reply.code(authorizationStage==="storage_url_signing"?502:500).send({
+        error:"upload_authorization_failed",
+        stage:authorizationStage,
+        requestId:request.id,
+        message:"Raven could not authorize this chunk upload. Retry once; if it continues, share the request ID with support."
+      });
     }
   });
 
