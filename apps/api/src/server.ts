@@ -14,6 +14,7 @@ import { config, isProduction } from "./config.js";
 import { createToken, hashToken } from "./security.js";
 import { registerTransferRoutes } from "./transfer-routes.js";
 import { startCleanupWorker } from "./cleanup.js";
+import { registerDeviceRoutes } from "./device-link-routes.js";
 
 const COOKIE = isProduction ? "__Host-raven_session" : "raven_session";
 const OAUTH_STATE = isProduction ? "__Host-raven_oauth_state" : "raven_oauth_state";
@@ -591,6 +592,7 @@ export function buildServer() {
     return { updated: true, status: body.data.status };
   });
 
+  registerDeviceRoutes(app, authenticate);
   void registerTransferRoutes(app, { authenticate, getUserId: request => request.authUser!.id });
 
   app.setErrorHandler((error, request, reply) => {
