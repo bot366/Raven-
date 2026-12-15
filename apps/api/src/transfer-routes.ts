@@ -421,11 +421,20 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     if(!body.success)return reply.code(400).send({error:"invalid_trusted_key",message:"Trusted key details are invalid."});
     const key=await pool.query("SELECT fingerprint FROM user_keys WHERE user_id=$1 AND key_version=$2",[body.data.userId,body.data.keyVersion]);
     if(!key.rowCount||key.rows[0].fingerprint!==body.data.fingerprint)return reply.code(409).send({error:"fingerprint_mismatch",message:"The key fingerprint no longer matches."});
-    await transaction(async db=>{
-      await db.query("UPDATE trusted_keys SET revoked_at=now() WHERE owner_user_id=$1 AND trusted_user_id=$2 AND revoked_at IS NULL",[options.getUserId(request),body.data.userId]);
-      await db.query("INSERT INTO trusted_keys(owner_user_id,trusted_user_id,key_version,fingerprint) VALUES($1,$2,$3,$4)",[options.getUserId(request),body.data.userId,body.data.keyVersion,body.data.fingerprint]);
+    const result=await transaction(async db=>{
+      const owner=options.getUserId(request);
+      await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[owner]);
+      const existing=await db.query("SELECT key_version,fingerprint FROM trusted_keys WHERE owner_user_id=$1 AND trusted_user_id=$2 AND revoked_at IS NULL FOR UPDATE",[owner,body.data.userId]);
+      if(existing.rowCount){
+        const trusted=existing.rows[0];
+        if(Number(trusted.key_version)!==body.data.keyVersion||trusted.fingerprint!==body.data.fingerprint)return "KEY_CHANGED";
+        return "ALREADY_TRUSTED";
+      }
+      await db.query("INSERT INTO trusted_keys(owner_user_id,trusted_user_id,key_version,fingerprint) VALUES($1,$2,$3,$4)",[owner,body.data.userId,body.data.keyVersion,body.data.fingerprint]);
+      return "TRUSTED";
     });
-    return reply.code(201).send({trusted:true});
+    if(result==="KEY_CHANGED")return reply.code(409).send({error:"trusted_key_changed",message:"This person's encryption key has changed. Raven stopped the transfer to protect your files."});
+    return reply.code(result==="TRUSTED"?201:200).send({trusted:true,firstSeen:result==="TRUSTED"});
   });
 
   app.get("/api/v1/notifications",auth,async request=>{
