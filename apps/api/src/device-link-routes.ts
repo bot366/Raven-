@@ -200,7 +200,6 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
       if (!row.rowCount) return null;
       const item = row.rows[0];
       if (item.status !== "approved" || item.expires_at <= new Date()) return null;
-      await client.query("UPDATE raven_device_link_requests SET status='consumed',consumed_at=now() WHERE id=$1", [item.id]);
       return item;
     });
     if (!result) return reply.code(410).send({ error: "link_unavailable", message: "This approved link is unavailable or expired." });
@@ -219,4 +218,28 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
       }
     };
   });
+  app.post("/api/v1/device-links/:requestId/complete", { preHandler: authenticate }, async (request, reply) => {
+    const userId = (request as UserRequest).authUser!.id;
+    const params = z.object({ requestId: z.string().uuid() }).safeParse(request.params);
+    const body = z.object({ secret: z.string().min(40).max(64) }).safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_link_request", message: "Link request credentials are invalid." });
+    const completed = await transaction(async client => {
+      const row = await client.query(
+        "SELECT id,device_fingerprint,status,expires_at FROM raven_device_link_requests WHERE id=$1 AND user_id=$2 AND request_token_hash=$3 FOR UPDATE",
+        [params.data.requestId, userId, hashToken(body.data.secret)]
+      );
+      if (!row.rowCount || row.rows[0].status !== "approved" || row.rows[0].expires_at <= new Date()) return "UNAVAILABLE";
+      const device = await client.query(
+        "SELECT id FROM raven_devices WHERE user_id=$1 AND fingerprint=$2 AND revoked_at IS NULL",
+        [userId, row.rows[0].device_fingerprint]
+      );
+      if (!device.rowCount) return "DEVICE_NOT_REGISTERED";
+      await client.query("UPDATE raven_device_link_requests SET status='consumed',consumed_at=now() WHERE id=$1", [row.rows[0].id]);
+      return "COMPLETED";
+    });
+    if (completed === "UNAVAILABLE") return reply.code(410).send({ error: "link_unavailable", message: "This approved link is unavailable or expired." });
+    if (completed === "DEVICE_NOT_REGISTERED") return reply.code(409).send({ error: "device_not_registered", message: "The new device must finish local key verification before completing the link." });
+    return { completed: true };
+  });
+
 }
