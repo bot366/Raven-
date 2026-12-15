@@ -33,6 +33,8 @@ async function api(path:string,body?:unknown,headers:Record<string,string>={}) {
 }
 const bytes=(value:string)=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
 const formatBytes=(value:number)=>value<1024?value+" B":value<1024*1024?(value/1024).toFixed(1)+" KB":(value/1024/1024).toFixed(1)+" MB";
+const formatRate=(value:number)=>formatBytes(value)+"/s";
+const formatDuration=(seconds:number)=>{if(!Number.isFinite(seconds)||seconds<=0)return "—";const whole=Math.ceil(seconds);return whole<60?whole+"s":whole<3600?Math.floor(whole/60)+"m "+whole%60+"s":Math.floor(whole/3600)+"h "+Math.floor((whole%3600)/60)+"m";};
 
 export default function TransferDashboard({privateBundle,userId}:{privateBundle:PrivateBundle;userId:string}) {
   const [recipientMode,setRecipientMode]=useState<"registered"|"guest">(() => window.localStorage.getItem("raven-default-recipient") === "guest" ? "guest" : "registered");
@@ -46,6 +48,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [progress,setProgress]=useState(0);
+  const [uploadStats,setUploadStats]=useState({uploaded:0,speed:0,eta:0});
   const [nextChunk,setNextChunk]=useState(0);
   const [transferId,setTransferId]=useState<string|null>(null);
   const [fileKey,setFileKey]=useState<Uint8Array|null>(null);
@@ -140,6 +143,9 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
   }
 
   async function uploadChunks(id:string,key:Uint8Array,source:File,start:number,checkpoint:TransferCheckpoint){
+    const attemptStartedAt=Date.now();
+    const startingBytes=Math.min(source.size,start*CHUNK_SIZE);
+    setUploadStats({uploaded:startingBytes,speed:0,eta:0});
     let stage = "checking the transfer";
     let activeChunk = start + 1;
     try{
@@ -159,7 +165,8 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
           const ciphertext=new Uint8Array(await response.arrayBuffer());
           const recovered=await decryptTransferChunk(key,{protocolVersion:1,transferId:id,chunkIndex:index,plaintextSize:Number(existing.plaintext_size_bytes),nonce:existing.nonce,ciphertext,sha256:String(existing.ciphertext_sha256).trim()});
           if(recovered.length!==plain.length||recovered.some((value,i)=>value!==plain[i]))throw new Error("The selected file does not match the previously uploaded file. Resume was stopped.");
-          setNextChunk(index+1);setProgress(Math.round(((index+1)/count)*100));
+          setNextChunk(index+1);setProgress(Math.round((Math.min(source.size,(index+1)*CHUNK_SIZE)/source.size)*100));
+          setUploadStats({uploaded:Math.min(source.size,(index+1)*CHUNK_SIZE),speed:0,eta:0});
           continue;
         }
         stage = "encrypting chunk " + activeChunk;
@@ -172,7 +179,11 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
         if(!uploaded.ok){const d=await uploaded.json().catch(()=>({}));throw new Error(d.message||"Chunk upload failed.");}
         stage = "verifying uploaded chunk " + activeChunk;
         await api("/api/v1/transfers/"+id+"/chunks/"+index+"/complete",{attemptId:attempt.attemptId,sha256:encrypted.sha256,nonce:encrypted.nonce});
-        setNextChunk(index+1);setProgress(Math.round(((index+1)/count)*100));
+        const completedBytes=Math.min(source.size,(index+1)*CHUNK_SIZE);
+        const elapsed=Math.max((Date.now()-attemptStartedAt)/1000,0.001);
+        const speed=(completedBytes-startingBytes)/elapsed;
+        setNextChunk(index+1);setProgress(Math.round((completedBytes/source.size)*100));
+        setUploadStats({uploaded:completedBytes,speed,eta:speed>0?(source.size-completedBytes)/speed:0});
       }
       stage = "finishing the transfer";
       await deleteCheckpoint(id);
@@ -274,7 +285,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
       {file&&<p className="hint">{file.name} · {formatBytes(file.size)}</p>}
       {file&&checkpoints.filter(cp=>cp.ownerUserId===userId&&cp.fileName===file.name&&cp.fileSize===file.size&&cp.lastModified===file.lastModified).map(cp=><button key={cp.transferId} type="button" className="secondary" disabled={busy} onClick={()=>resumeSavedCheckpoint(cp)}>Resume saved transfer to @{cp.recipientUsername}</button>)}
       {guestLink&&<div className="recipient-preview"><b>Guest access link</b><code>{guestLink}</code><button type="button" className="secondary compact" onClick={()=>navigator.clipboard.writeText(guestLink)}>Copy link</button><b>Separate decryption secret</b><code>{guestSecret}</code><button type="button" className="secondary compact" onClick={()=>navigator.clipboard.writeText(guestSecret)}>Copy secret</button><small>Do not send the secret in the same message as the link. Raven stores only a hash of the access token, never this decryption secret.</small></div>}
-      {busy&&<div className="progress-area"><div className="progress-track"><span style={{width:progress+"%"}}/></div><div className="progress-label"><span>{progress}% uploaded</span><span>{nextChunk} chunks verified</span></div></div>}
+      {busy&&<div className="progress-area"><div className="progress-track"><span style={{width:progress+"%"}}/></div><div className="progress-label"><span>{progress}% uploaded</span><span>{formatBytes(uploadStats.uploaded)} / {file?formatBytes(file.size):"—"}</span></div><div className="progress-label"><span>{uploadStats.speed>0?formatRate(uploadStats.speed):"Calculating speed…"}</span><span>About {formatDuration(uploadStats.eta)} remaining</span></div></div>}
       {paused&&file&&transferId&&fileKey
         ? <button type="button" onClick={()=>startTransfer(true)}>Resume upload</button>
         : <button type="button" disabled={!file||(recipientMode==="registered"&&!recipient)||busy} onClick={()=>startTransfer(false)}>Encrypt and send</button>}
