@@ -73,6 +73,17 @@ export async function readLocalObject(key: string): Promise<Buffer> {
   assertStorageConfigured();
   return readFile(localPath(key));
 }
+export async function storeObjectAttempt(key: string, bytes: Buffer) {
+  if (config.STORAGE_DRIVER === "local") throw new Error("OBJECT_STORAGE_REQUIRED");
+  const client = assertStorageConfigured();
+  await client!.send(new PutObjectCommand({
+    Bucket: bucketName(),
+    Key: key,
+    Body: bytes,
+    ContentLength: bytes.byteLength,
+    ContentType: "application/octet-stream"
+  }));
+}
 export async function createUploadUrl(key: string, contentType: string, contentLength: number, expiresIn = 300) {
   if (config.STORAGE_DRIVER === "local") throw new Error("LOCAL_UPLOAD_USES_API_ENDPOINT");
   const client = assertStorageConfigured();

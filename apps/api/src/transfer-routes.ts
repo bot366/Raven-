@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { pool, transaction } from "./db.js";
-import { assertStorageConfigured, createUploadUrl, createDownloadUrl, verifyAndPromote, storageDriver, storeLocalAttempt, readLocalObject } from "./storage.js";
+import { assertStorageConfigured, createDownloadUrl, verifyAndPromote, storageDriver, storeLocalAttempt, storeObjectAttempt, readLocalObject } from "./storage.js";
 import { config } from "./config.js";
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 
@@ -116,11 +116,8 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
         const a=await db.query("INSERT INTO chunk_upload_attempts(id,transfer_id,chunk_index,object_key,idempotency_key,expected_size_bytes,upload_expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes') RETURNING id,object_key,expected_size_bytes,upload_expires_at",[attemptId,id.data,index.data,key,idempotency,size]);
         return {...a.rows[0],contentType:c.rows[0].content_type};
       });
-      authorizationStage="storage_url_signing";
-      const uploadUrl=storageDriver()!=="local"
-        ? await createUploadUrl(record.object_key,record.contentType,Number(record.expected_size_bytes),300)
-        : `/api/v1/transfers/${id.data}/chunks/${index.data}/attempts/${record.id}/content`;
-      return reply.code(201).send({attemptId:record.id,uploadUrl,uploadMode:storageDriver(),expiresAt:record.upload_expires_at,expectedCiphertextBytes:record.expected_size_bytes,requiredHeaders:{"Content-Type":record.contentType}});
+      const uploadUrl=`/api/v1/transfers/${id.data}/chunks/${index.data}/attempts/${record.id}/content`;
+      return reply.code(201).send({attemptId:record.id,uploadUrl,uploadMode:storageDriver()==="local"?"local":"proxy",expiresAt:record.upload_expires_at,expectedCiphertextBytes:record.expected_size_bytes,requiredHeaders:{"Content-Type":"application/octet-stream"}});
     }catch(error){
       const code=(error as Error)?.message;
       if(code==="NOT_FOUND")return reply.code(404).send({error:"not_found",message:"Transfer chunk not found."});
@@ -150,7 +147,6 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
 
 
   app.put("/api/v1/transfers/:transferId/chunks/:index/attempts/:attemptId/content",auth,async(request,reply)=>{
-    if(storageDriver()!=="local")return reply.code(404).send({error:"not_found",message:"This upload route is only used by local storage mode."});
     const p=request.params as any,id=z.string().uuid().safeParse(p.transferId),index=z.coerce.number().int().min(0).safeParse(p.index),attemptId=z.string().uuid().safeParse(p.attemptId);
     if(!id.success||!index.success||!attemptId.success)return reply.code(400).send({error:"invalid_upload",message:"Invalid upload identifiers."});
     const bytes=request.body;
@@ -160,9 +156,13 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
     const row=q.rows[0];
     if(row.state!=="issued"||new Date(row.upload_expires_at).getTime()<Date.now())return reply.code(410).send({error:"attempt_expired",message:"Create a new upload attempt."});
     if(bytes.byteLength!==Number(row.expected_size_bytes))return reply.code(413).send({error:"wrong_chunk_size",message:"Encrypted chunk size does not match the expected size."});
-    try{await storeLocalAttempt(row.object_key,bytes);}catch(error){
+    try{
+      if(storageDriver()==="local") await storeLocalAttempt(row.object_key,bytes);
+      else await storeObjectAttempt(row.object_key,bytes);
+    }catch(error){
       if((error as NodeJS.ErrnoException).code==="EEXIST")return reply.code(409).send({error:"attempt_already_uploaded",message:"This upload attempt already contains data."});
-      throw error;
+      request.log.error({err:error,transferId:id.data,chunkIndex:index.data},"Encrypted chunk storage failed");
+      return reply.code(502).send({error:"chunk_storage_failed",message:"Raven could not store this encrypted chunk. Retry the upload."});
     }
     await pool.query("UPDATE chunk_upload_attempts SET state='uploaded' WHERE id=$1",[attemptId.data]);
     return {uploaded:true,bytes:bytes.byteLength};
