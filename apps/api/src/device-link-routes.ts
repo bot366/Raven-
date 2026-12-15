@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, createPublicKey, randomBytes, verify as verifySignature } from "node:crypto";
 import { pool, transaction } from "./db.js";
 import { hashToken, createToken } from "./security.js";
+import { z } from "zod";
 
 type DeviceAuth = (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
 type UserRequest = FastifyRequest & { authUser?: { id: string } };
@@ -40,8 +41,8 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
 
   app.post("/api/v1/devices", { preHandler: authenticate, config: { rateLimit: { max: 8, timeWindow: "15 minutes" } } }, async (request, reply) => {
     const userId = (request as UserRequest).authUser!.id;
-    const parsed = (await import("zod")).z.object({
-      label: (await import("zod")).z.string().trim().min(1).max(80),
+    const parsed = z.object({
+      label: z.string().trim().min(1).max(80),
       keyAgreementPublicKey: (await import("zod")).z.string().min(40).max(48),
       signingPublicKey: (await import("zod")).z.string().min(40).max(48),
       fingerprint: (await import("zod")).z.string().regex(/^[a-f0-9]{64}$/),
@@ -105,8 +106,7 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
 
   app.post("/api/v1/device-links", { preHandler: authenticate, config: { rateLimit: { max: 5, timeWindow: "15 minutes" } } }, async (request, reply) => {
     const userId = (request as UserRequest).authUser!.id;
-    const z = await import("zod");
-    const parsed = z.z.object({
+    const parsed = z.object({
       label: z.z.string().trim().min(1).max(80),
       keyAgreementPublicKey: z.z.string().min(40).max(48),
       signingPublicKey: z.z.string().min(40).max(48),
@@ -135,7 +135,7 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
     const query = (await import("zod")).z.object({ secret: (await import("zod")).z.string().min(40).max(64) }).safeParse(request.query);
     if (!params.success || !query.success) return reply.code(400).send({ error: "invalid_link_request", message: "Link request credentials are invalid." });
     const row = await pool.query(
-      "SELECT status,expires_at FROM raven_device_link_requests WHERE id=$1 AND user_id=$2 AND request_token_hash=$3",
+      "SELECT status,expires_at,challenge,device_label,key_agreement_public_key,signing_public_key,device_fingerprint FROM raven_device_link_requests WHERE id=$1 AND user_id=$2 AND request_token_hash=$3",
       [params.data.requestId, userId, hashToken(query.data.secret)]
     );
     if (!row.rowCount) return reply.code(404).send({ error: "link_request_not_found", message: "Link request not found." });
@@ -143,13 +143,12 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
       await pool.query("UPDATE raven_device_link_requests SET status='expired' WHERE id=$1 AND status='pending'", [params.data.requestId]);
       return { status: "expired" };
     }
-    return { status: row.rows[0].status, expiresAt: row.rows[0].expires_at };
+    return { status: row.rows[0].status, expiresAt: row.rows[0].expires_at, challenge: b64(Buffer.from(row.rows[0].challenge)), deviceLabel: row.rows[0].device_label, keyAgreementPublicKey: b64(Buffer.from(row.rows[0].key_agreement_public_key)), signingPublicKey: b64(Buffer.from(row.rows[0].signing_public_key)), deviceFingerprint: row.rows[0].device_fingerprint };
   });
 
   app.post("/api/v1/device-links/:requestId/approve", { preHandler: authenticate, config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } }, async (request, reply) => {
     const userId = (request as UserRequest).authUser!.id;
-    const z = await import("zod");
-    const parsed = z.z.object({
+    const parsed = z.object({
       secret: z.z.string().min(40).max(64),
       deviceId: z.z.string().uuid(),
       signature: z.z.string().min(80).max(100),
@@ -162,12 +161,13 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
     const d = parsed.data;
     const outcome = await transaction(async client => {
       const row = await client.query(
-        "SELECT l.challenge,l.device_fingerprint,l.expires_at,l.status,k.signing_public_key FROM raven_device_link_requests l JOIN raven_devices k ON k.id=$2 AND k.user_id=l.user_id AND k.revoked_at IS NULL WHERE l.id=$1 AND l.user_id=$3 AND l.request_token_hash=$4 FOR UPDATE OF l,k",
+        "SELECT l.challenge,l.device_fingerprint,l.expires_at,l.status,k.signing_public_key,k.account_key_version,(SELECT key_version FROM user_keys WHERE user_id=l.user_id AND retired_at IS NULL) AS current_key_version FROM raven_device_link_requests l JOIN raven_devices k ON k.id=$2 AND k.user_id=l.user_id AND k.revoked_at IS NULL WHERE l.id=$1 AND l.user_id=$3 AND l.request_token_hash=$4 FOR UPDATE OF l,k",
         [requestId, d.deviceId, userId, hashToken(d.secret)]
       );
       if (!row.rowCount) return "NOT_FOUND";
       const item = row.rows[0];
       if (item.status !== "pending" || item.expires_at <= new Date()) return "EXPIRED";
+      if (item.account_key_version !== item.current_key_version) return "KEY_VERSION_CHANGED";
       const ephemeral = fromB64(d.envelopeEphemeralPublicKey), nonce = fromB64(d.envelopeNonce);
       const signature = fromB64(d.signature), ciphertext = fromB64(d.envelopeCiphertext);
       if (ephemeral.length !== 32 || nonce.length !== 12 || signature.length !== 64 || ciphertext.length < 16) return "INVALID_ENVELOPE";
@@ -181,6 +181,7 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
     });
     if (outcome === "NOT_FOUND") return reply.code(404).send({ error: "link_request_not_found", message: "The link request or trusted device was not found." });
     if (outcome === "EXPIRED") return reply.code(410).send({ error: "link_request_expired", message: "This link request has expired or was already used." });
+    if (outcome === "KEY_VERSION_CHANGED") return reply.code(409).send({ error: "key_version_changed", message: "The account encryption identity changed. Refresh and retry." });
     if (outcome === "BAD_SIGNATURE") return reply.code(401).send({ error: "approval_invalid", message: "The approval signature could not be verified." });
     if (outcome === "INVALID_ENVELOPE") return reply.code(400).send({ error: "invalid_envelope", message: "The encrypted device envelope is malformed." });
     return { approved: true };
@@ -206,6 +207,7 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
     return {
       status: "approved",
       challenge: b64(Buffer.from(result.challenge)),
+      expiresAt: result.expires_at,
       deviceFingerprint: result.device_fingerprint,
       approvingDeviceId: result.approving_device_id,
       approvalSignature: b64(Buffer.from(result.approval_signature)),
