@@ -312,7 +312,7 @@ export function buildServer() {
     ciphertext: z.string().min(24)
   });
   const keySetupSchema = z.object({
-    keyVersion: z.literal(1),
+    keyVersion: z.number().int().min(1).max(1000000),
     keyAgreementAlgorithm: z.literal("X25519"),
     keyAgreementPublicKey: z.string().min(40),
     signingAlgorithm: z.literal("Ed25519"),
@@ -401,13 +401,21 @@ export function buildServer() {
     try {
       await transaction(async client => {
         const existing = await client.query(
-          "SELECT id FROM user_keys WHERE user_id=$1 AND retired_at IS NULL FOR UPDATE",
+          "SELECT id,key_version FROM user_keys WHERE user_id=$1 AND retired_at IS NULL ORDER BY key_version DESC LIMIT 1 FOR UPDATE",
           [request.authUser!.id]
         );
-        if (existing.rowCount) throw new Error("KEY_ALREADY_EXISTS");
+        const nextVersion = existing.rowCount ? Number(existing.rows[0].key_version) + 1 : 1;
+        if (existing.rowCount) {
+          // Replacing the identity intentionally makes previously encrypted transfers
+          // addressed to the retired key unavailable. The old record remains for audit/history.
+          await client.query(
+            "UPDATE user_keys SET retired_at=now() WHERE id=$1",
+            [existing.rows[0].id]
+          );
+        }
         const inserted = await client.query(
-          "INSERT INTO user_keys(user_id,key_version,key_agreement_algorithm,key_agreement_public_key,signing_algorithm,signing_public_key,fingerprint) VALUES($1,1,'X25519',$2,'Ed25519',$3,$4) RETURNING id",
-          [request.authUser!.id, agreement, signing, data.fingerprint]
+          "INSERT INTO user_keys(user_id,key_version,key_agreement_algorithm,key_agreement_public_key,signing_algorithm,signing_public_key,fingerprint) VALUES($1,$2,'X25519',$3,'Ed25519',$4,$5) RETURNING id",
+          [request.authUser!.id, nextVersion, agreement, signing, data.fingerprint]
         );
         const keyId = inserted.rows[0].id;
         await client.query(
@@ -421,7 +429,7 @@ export function buildServer() {
           ]
         );
       });
-      return reply.code(201).send({ created: true, keyVersion: 1, fingerprint: data.fingerprint });
+      return reply.code(201).send({ created: true, keyVersion: data.keyVersion, fingerprint: data.fingerprint });
     } catch (error) {
       if (error instanceof Error && error.message === "KEY_ALREADY_EXISTS") {
         return reply.code(409).send({ error: "key_already_exists", message: "An encryption identity already exists for this account." });
