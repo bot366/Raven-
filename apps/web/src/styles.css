@@ -85,3 +85,11 @@ label{display:grid;gap:8px;font-size:13px;color:var(--text)}form{display:grid;ga
 .file-dropzone b{font-size:12px}
 .file-dropzone small{font-size:10px;color:var(--muted)}
 .file-dropzone input{max-width:100%;padding:7px;border:0;background:transparent;font-size:11px}
+
+.transfer-manager-toolbar{padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--surface-soft)}
+.transfer-manager-toolbar .section-title{margin-bottom:12px}
+.transfer-manager-toolbar .section-title h3{font:800 15px Manrope,sans-serif}
+.transfer-search{margin-bottom:10px}
+.transfer-filter-list{display:flex;gap:7px;flex-wrap:wrap}
+.transfer-filter{border:1px solid var(--border);border-radius:999px;padding:7px 11px;background:var(--surface);color:var(--muted);font-size:10px;font-weight:700}
+.transfer-filter.active{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}

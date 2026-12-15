@@ -52,6 +52,8 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
   const [inbox,setInbox]=useState<InboxItem[]>([]);
   const [sent,setSent]=useState<any[]>([]);
   const [notifications,setNotifications]=useState<NotificationItem[]>([]);
+  const [transferFilter,setTransferFilter]=useState<"all"|"sending"|"received"|"available"|"failed"|"expired">("all");
+  const [transferSearch,setTransferSearch]=useState("");
   const [usage,setUsage]=useState<{committedBytes:number;reservedBytes:number}>({committedBytes:0,reservedBytes:0});
   const [checkpoints,setCheckpoints]=useState<TransferCheckpoint[]>([]);
   const [activeCheckpoint,setActiveCheckpoint]=useState<TransferCheckpoint|null>(null);
@@ -200,6 +202,18 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
 
   function pauseUpload(){pauseRef.current=true;setPaused(true);}
 
+  function matchesTransfer(item:any,direction:"sent"|"received"){
+    const query=transferSearch.trim().toLowerCase();
+    const searchable=String(item.file_name||"").toLowerCase()+" "+String(item.sender_username||"").toLowerCase()+" "+String(item.state||"").toLowerCase();
+    if(query&&!searchable.includes(query))return false;
+    if(transferFilter==="sending")return direction==="sent"&&item.state==="uploading";
+    if(transferFilter==="received")return direction==="received";
+    if(transferFilter==="available")return item.state==="ready";
+    if(transferFilter==="failed")return item.state==="failed";
+    if(transferFilter==="expired")return ["expired","cancelled"].includes(item.state);
+    return true;
+  }
+
   async function receive(item:InboxItem){
     setError("");setNotice("Connecting to the sender…");
     try{
@@ -269,11 +283,12 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
     <div className="workspace-section"><div className="section-title"><h3>Notifications</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
       {notifications.length===0?<p className="hint">You are all caught up.</p>:notifications.map(note=><div className="transfer-row" key={note.id}><div><b>{note.notification_type==="transfer_received"?"A file was sent to you":note.notification_type==="transfer_expiring_12h"?"A transfer expires within 12 hours":note.notification_type==="transfer_expiring_1h"?"A transfer expires within 1 hour":"Raven update"}</b><span>{new Date(note.created_at).toLocaleString()}</span><small>{note.read_at?"Read":"New"}</small></div>{!note.read_at&&<button className="secondary compact" onClick={()=>api("/api/v1/notifications/"+note.id+"/read",{}).then(refresh).catch(e=>setError(e.message))}>Mark read</button>}</div>)}
     </div>
+    <div className="workspace-section transfer-manager-toolbar"><div className="section-title"><div><p className="eyebrow">TRANSFER MANAGER</p><h3>Find a transfer</h3></div><span className="state-label">{inbox.length+sent.length} total</span></div><input className="transfer-search" value={transferSearch} onChange={e=>setTransferSearch(e.target.value)} placeholder="Search files, people or status…"/><div className="transfer-filter-list">{([{id:"all",label:"All"},{id:"sending",label:"Sending"},{id:"received",label:"Received"},{id:"available",label:"Available"},{id:"failed",label:"Failed"},{id:"expired",label:"Expired"}] as const).map(option=><button key={option.id} className={transferFilter===option.id?"transfer-filter active":"transfer-filter"} onClick={()=>setTransferFilter(option.id)}>{option.label}</button>)}</div></div>
     <div className="workspace-section"><div className="section-title"><h3>Received files</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
-      {inbox.length===0?<p className="hint">Files sent to your Raven username will appear here.</p>:inbox.map(item=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>From @{item.sender_username} · {formatBytes(Number(item.declared_size_bytes))} · {item.state}</span><small>Key fingerprint: {item.sender_fingerprint?.slice(0,16)}…</small></div><button className="secondary compact" onClick={()=>receive(item)} disabled={!["ready","uploading"].includes(item.state)}>{item.state==="uploading"?"Receive live":"Download"}</button></div>)}
+      {inbox.filter(item=>matchesTransfer(item,"received")).length===0?<p className="hint">{inbox.length===0?"Files sent to your Raven username will appear here.":"No received files match this filter."}</p>:inbox.filter(item=>matchesTransfer(item,"received")).map(item=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>From @{item.sender_username} · {formatBytes(Number(item.declared_size_bytes))} · {item.state}</span><small>Key fingerprint: {item.sender_fingerprint?.slice(0,16)}…</small></div><button className="secondary compact" onClick={()=>receive(item)} disabled={!["ready","uploading"].includes(item.state)}>{item.state==="uploading"?"Receive live":"Download"}</button></div>)}
     </div>
     <div className="workspace-section"><div className="section-title"><h3>Sent files</h3><button className="link" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></div>
-      {sent.length===0?<p className="hint">Your sent transfers will appear here.</p>:sent.map((item:any)=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>{formatBytes(Number(item.declared_size_bytes))} · {item.state}</span></div>{["uploading","ready"].includes(item.state)?<><button className="secondary compact" onClick={()=>cancelTransfer(item.id)}>Cancel</button>{item.recipient_type==="guest"&&<button className="secondary compact" onClick={()=>revokeGuest(item.id)}>Revoke guest</button>}</>:<span className="state-label">{item.state}</span>}</div>)}
+      {sent.filter((item:any)=>matchesTransfer(item,"sent")).length===0?<p className="hint">{sent.length===0?"Your sent transfers will appear here.":"No sent files match this filter."}</p>:sent.filter((item:any)=>matchesTransfer(item,"sent")).map((item:any)=><div className="transfer-row" key={item.id}><div><b>{item.file_name}</b><span>{formatBytes(Number(item.declared_size_bytes))} · {item.state}</span></div>{["uploading","ready"].includes(item.state)?<><button className="secondary compact" onClick={()=>cancelTransfer(item.id)}>Cancel</button>{item.recipient_type==="guest"&&<button className="secondary compact" onClick={()=>revokeGuest(item.id)}>Revoke guest</button>}</>:<span className="state-label">{item.state}</span>}</div>)}
     </div>
     {notice&&<p className="notice">{notice}</p>}
     {error&&<p className="error">{error}</p>}
