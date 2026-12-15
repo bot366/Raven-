@@ -87,10 +87,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
         let guestKeys:{privateKey:string;publicKey:string}|null=null;
         let guestToken="";
         if(recipientMode==="registered"){
-          const accepted=window.confirm("Recipient key verification\n\nRecipient: @"+recipient!.username+"\nFingerprint:\n"+recipient!.fingerprint.match(/.{1,4}/g)?.join(" ")+"\n\nOnly continue if you have verified this fingerprint with the recipient through a trusted channel.");
-          if(!accepted){setBusy(false);return;}
-          await api("/api/v1/trusted-keys",{userId:recipient!.userId,keyVersion:recipient!.keyVersion,fingerprint:recipient!.fingerprint});
-        }else{
+          await api("/api/v1/trusted-keys",{userId:recipient!.userId,keyVersion:recipient!.keyVersion,fingerprint:recipient!.fingerprint});        }else{
           guestKeys=createGuestRecipientKeys();
           guestToken=createGuestAccessToken();
         }
@@ -207,10 +204,6 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
     try{
       let manifest:Manifest=await api("/api/v1/inbox/"+item.id);
       if(!manifest.trusted){
-        const accepted=window.confirm(
-          "First-time sender key check\\n\\nSender: @"+manifest.sender.username+"\\nFingerprint:\\n"+manifest.sender.fingerprint.match(/.{1,4}/g)?.join(" ")+"\\n\\nOnly accept if you have verified this fingerprint with the sender through a trusted channel."
-        );
-        if(!accepted){setNotice("");return;}
         await api("/api/v1/trusted-keys",{userId:manifest.sender.userId,keyVersion:manifest.sender.keyVersion,fingerprint:manifest.sender.fingerprint});
       }
       const key=await openRecipientEnvelope({
@@ -260,7 +253,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
         <label>Recipient's Raven username
           <div className="inline-field"><input value={recipientName} onChange={e=>{setRecipientName(e.target.value);setRecipient(null);}} placeholder="e.g. alex_raven"/><button type="button" className="secondary compact" onClick={lookupRecipient} disabled={!recipientName.trim()||busy}>Find</button></div>
         </label>
-        {recipient&&<div className="recipient-preview"><b>@{recipient.username}</b><span>Key fingerprint · v{recipient.keyVersion}</span><code>{recipient.fingerprint.match(/.{1,4}/g)?.join(" ")}</code><small>Confirm this fingerprint with the recipient before sending.</small></div>}
+        {recipient&&<div className="recipient-preview"><b>@{recipient.username}</b><span>Raven recipient · ready to receive</span></div>}
       </>:<p className="hint">Create a one-time guest link. The access link and decryption secret are separate; share the secret through a different trusted channel.</p>}
       <label>Choose file<input type="file" onChange={e=>setFile(e.target.files?.[0]||null)} disabled={busy}/></label>
       {file&&<p className="hint">{file.name} · {formatBytes(file.size)}</p>}
