@@ -168,13 +168,8 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
         stage = "requesting upload authorization for chunk " + activeChunk;
         const attempt=await api("/api/v1/transfers/"+id+"/chunks/"+index+"/attempts",{},{"Idempotency-Key":crypto.randomUUID()});
         stage = "uploading chunk " + activeChunk;
-        if(attempt.uploadMode==="local"){
-          const uploaded=await fetch(API+attempt.uploadUrl,{method:"PUT",credentials:"include",headers:{"Content-Type":"application/octet-stream"},body:uploadBytes.buffer});
-          if(!uploaded.ok){const d=await uploaded.json().catch(()=>({}));throw new Error(d.message||"Chunk upload failed.");}
-        }else{
-          const uploaded=await fetch(attempt.uploadUrl,{method:"PUT",headers:attempt.requiredHeaders,body:uploadBytes.buffer});
-          if(!uploaded.ok)throw new Error("Cloud storage rejected a chunk. Try again.");
-        }
+        const uploaded=await fetch(API+attempt.uploadUrl,{method:"PUT",credentials:"include",headers:{"Content-Type":"application/octet-stream"},body:uploadBytes.buffer});
+        if(!uploaded.ok){const d=await uploaded.json().catch(()=>({}));throw new Error(d.message||"Chunk upload failed.");}
         stage = "verifying uploaded chunk " + activeChunk;
         await api("/api/v1/transfers/"+id+"/chunks/"+index+"/complete",{attemptId:attempt.attemptId,sha256:encrypted.sha256,nonce:encrypted.nonce});
         setNextChunk(index+1);setProgress(Math.round(((index+1)/count)*100));
