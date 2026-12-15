@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { loadDeviceBundle, saveDeviceBundle } from "./device-vault";
 import {
   createEncryptionIdentity,
   createPasswordWrapper,
@@ -51,7 +52,7 @@ function normalizePhrase(value: string) {
   return value.trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 }
 
-export default function EncryptionSetup({ onUnlocked }: { onUnlocked?: (bundle: PrivateBundle | null) => void }) {
+export default function EncryptionSetup({ userId, onUnlocked }: { userId: string; onUnlocked?: (bundle: PrivateBundle | null) => void }) {
   const [record, setRecord] = useState<KeyResponse | null>(null);
   const [phase, setPhase] = useState<"loading" | "setup" | "confirm" | "unlock" | "resetPassword" | "ready">("loading");
   const [password, setPassword] = useState("");
@@ -67,38 +68,66 @@ export default function EncryptionSetup({ onUnlocked }: { onUnlocked?: (bundle: 
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api("/api/v1/keys/me")
-      .then((data: KeyResponse) => {
+    let active = true;
+    (async () => {
+      try {
+        const data = await api("/api/v1/keys/me") as KeyResponse;
+        if (!active) return;
         setRecord(data);
-        setPhase(data.hasEncryptionKey ? "unlock" : "setup");
-      })
-      .catch(failure => {
-        setError(failure instanceof Error ? failure.message : "Could not check encryption setup.");
+        if (data.hasEncryptionKey && data.key) {
+          try {
+            const cached = await loadDeviceBundle(userId, data.key.fingerprint);
+            if (cached) {
+              verifyPrivateBundle(cached, data.key.keyAgreementPublicKey, data.key.signingPublicKey);
+              if (!active) return;
+              setPrivateBundle(cached);
+              setPhase("ready");
+              return;
+            }
+          } catch {
+            // Stale local device data falls back to the legacy recovery flow.
+          }
+          if (active) setPhase("unlock");
+          return;
+        }
+
+        // First device: provision the account identity silently. A random local-only
+        // secret wraps the private bundle; the browser vault keeps it on this device.
+        const localSecret = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+        const generated = await createEncryptionIdentity(localSecret);
+        await api("/api/v1/keys/setup", generated.payload);
+        const next: KeyResponse = {
+          hasEncryptionKey: true,
+          key: {
+            keyVersion: generated.payload.keyVersion,
+            keyAgreementPublicKey: generated.payload.keyAgreementPublicKey,
+            signingPublicKey: generated.payload.signingPublicKey,
+            fingerprint: generated.payload.fingerprint
+          },
+          wrappers: { password: generated.payload.passwordWrapper, recovery: generated.payload.recoveryWrapper }
+        };
+        await saveDeviceBundle(userId, next.key!.fingerprint, generated.privateBundle);
+        if (!active) return;
+        setRecord(next);
+        setPrivateBundle(generated.privateBundle);
+        setPhase("ready");
+      } catch (failure) {
+        if (!active) return;
+        setError(failure instanceof Error ? failure.message : "Could not prepare this device.");
         setPhase("setup");
-      });
-  }, []);
+      }
+    })();
+    return () => { active = false; };
+  }, [userId]);
 
   useEffect(() => { onUnlocked?.(privateBundle); }, [privateBundle, onUnlocked]);
 
   useEffect(() => {
-    if (!privateBundle) return;
-    let timer = window.setTimeout(lockAfterInactivity, 15 * 60 * 1000);
-    function lockAfterInactivity() {
-      setPrivateBundle(null);
-      setPhase("unlock");
-      setError("Encryption was locked after 15 minutes of inactivity.");
-    }
-    function resetTimer() {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(lockAfterInactivity, 15 * 60 * 1000);
-    }
-    const events = ["pointerdown", "keydown", "touchstart"];
-    events.forEach(event => window.addEventListener(event, resetTimer, { passive: true }));
-    return () => {
-      window.clearTimeout(timer);
-      events.forEach(event => window.removeEventListener(event, resetTimer));
-    };
-  }, [privateBundle]);
+    if (!privateBundle || !record?.key) return;
+    saveDeviceBundle(userId, record.key.fingerprint, privateBundle).catch(failure => {
+      setError(failure instanceof Error ? failure.message : "This browser could not remember the trusted device.");
+    });
+  }, [privateBundle, record, userId]);
 
   const words = useMemo(() => pending?.recoveryPhrase.split(" ") ?? [], [pending]);
 
