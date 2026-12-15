@@ -54,8 +54,14 @@ export default function EncryptionSetup({ userId, onUnlocked }: {
               return;
             }
           } catch {
-            // A missing or invalid local copy is replaced with a fresh device identity.
+            // A failed local unlock must never silently rotate the account identity.
           }
+          if (active) {
+            setError("This account already has an encryption identity, but its private key is not available on this device. Sign in on the device where Raven was first set up. New-device approval will be available through Raven's device-linking flow.");
+            setStatus("This device needs approval.");
+            onUnlocked?.(null);
+          }
+          return;
         }
 
         if (active) setStatus("Setting up this device…");
