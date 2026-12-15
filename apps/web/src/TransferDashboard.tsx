@@ -74,6 +74,20 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
 
   useEffect(()=>{refresh().catch(e=>setError(e.message));listCheckpoints(userId).then(setCheckpoints).catch(e=>setError("Local resume storage is unavailable: "+e.message));},[refresh,userId]);
 
+  async function ensureTrustedKey(key:{userId:string;keyVersion:number;fingerprint:string;username?:string}){
+    const details={userId:key.userId,keyVersion:key.keyVersion,fingerprint:key.fingerprint};
+    try{
+      await api("/api/v1/trusted-keys",details);
+    }catch(error){
+      const message=(error as Error).message;
+      if(message!=="This person's encryption key has changed. Raven stopped the transfer to protect your files.")throw error;
+      const shortFingerprint=key.fingerprint.match(/.{1,4}/g)?.join(" ")||key.fingerprint;
+      const approved=window.confirm("The encryption key for "+(key.username?"@"+key.username:"this person")+" has changed.\n\nNew fingerprint:\n"+shortFingerprint+"\n\nOnly continue if you independently checked this fingerprint with the person using a trusted channel. Trust this new key?");
+      if(!approved)throw new Error("Transfer stopped. The changed encryption key was not approved.");
+      await api("/api/v1/trusted-keys",{...details,replace:true});
+    }
+  }
+
   async function lookupRecipient(){
     setError("");setRecipient(null);
     try{
@@ -92,7 +106,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
         let guestKeys:{privateKey:string;publicKey:string}|null=null;
         let guestToken="";
         if(recipientMode==="registered"){
-          await api("/api/v1/trusted-keys",{userId:recipient!.userId,keyVersion:recipient!.keyVersion,fingerprint:recipient!.fingerprint});
+          await ensureTrustedKey({userId:recipient!.userId,keyVersion:recipient!.keyVersion,fingerprint:recipient!.fingerprint,username:recipient!.username});
         }else{
           guestKeys=createGuestRecipientKeys();
           guestToken=createGuestAccessToken();
@@ -230,7 +244,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
     try{
       let manifest:Manifest=await api("/api/v1/inbox/"+item.id);
       if(!manifest.trusted){
-        await api("/api/v1/trusted-keys",{userId:manifest.sender.userId,keyVersion:manifest.sender.keyVersion,fingerprint:manifest.sender.fingerprint});
+        await ensureTrustedKey({userId:manifest.sender.userId,keyVersion:manifest.sender.keyVersion,fingerprint:manifest.sender.fingerprint,username:manifest.sender.username});
       }
       const key=await openRecipientEnvelope({
         envelope:manifest.envelope,recipientX25519PrivateKey:privateBundle.x25519PrivateKey,
@@ -279,7 +293,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
         <label>Recipient's Raven username
           <div className="inline-field"><input value={recipientName} onChange={e=>{setRecipientName(e.target.value);setRecipient(null);}} placeholder="e.g. alex_raven"/><button type="button" className="secondary compact" onClick={lookupRecipient} disabled={!recipientName.trim()||busy}>Find</button></div>
         </label>
-        {recipient&&<div className="recipient-preview"><b>@{recipient.username}</b><span>Raven recipient · ready to receive</span></div>}
+        {recipient&&<div className="recipient-preview"><b>@{recipient.username}</b><span>Raven recipient · ready to receive</span><small>Fingerprint: {recipient.fingerprint.match(/.{1,4}/g)?.join(" ")}</small></div>}
       </>:<p className="hint">Create a one-time guest link. The access link and decryption secret are separate; share the secret through a different trusted channel.</p>}
       <label className="file-dropzone" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!busy&&e.dataTransfer.files?.[0])setFile(e.dataTransfer.files[0]);}}> <span className="file-drop-icon">↥</span><b>{file ? "Choose a different file" : "Choose a file or drop it here"}</b><small>{file ? file.name+" · "+formatBytes(file.size) : "Single file · up to 500 MB"}</small><input type="file" onChange={e=>setFile(e.target.files?.[0]||null)} disabled={busy}/></label>
       {file&&<p className="hint">{file.name} · {formatBytes(file.size)}</p>}
