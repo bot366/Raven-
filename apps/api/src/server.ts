@@ -399,7 +399,7 @@ export function buildServer() {
       return reply.code(400).send({ error: "invalid_key_material", message: "The encryption key material has invalid lengths, algorithms or fingerprint." });
     }
     try {
-      await transaction(async client => {
+      const createdKeyVersion = await transaction(async client => {
         const existing = await client.query(
           "SELECT id,key_version FROM user_keys WHERE user_id=$1 AND retired_at IS NULL ORDER BY key_version DESC LIMIT 1 FOR UPDATE",
           [request.authUser!.id]
@@ -428,8 +428,9 @@ export function buildServer() {
             recoverySalt, recoveryNonce, recoveryCiphertext
           ]
         );
+        return nextVersion;
       });
-      return reply.code(201).send({ created: true, keyVersion: data.keyVersion, fingerprint: data.fingerprint });
+      return reply.code(201).send({ created: true, keyVersion: createdKeyVersion, fingerprint: data.fingerprint });
     } catch (error) {
       if (error instanceof Error && error.message === "KEY_ALREADY_EXISTS") {
         return reply.code(409).send({ error: "key_already_exists", message: "An encryption identity already exists for this account." });
