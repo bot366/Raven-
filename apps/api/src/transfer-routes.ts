@@ -113,7 +113,7 @@ export async function registerTransferRoutes(app:FastifyInstance,options:Options
         if(!c.rowCount)throw new Error("NOT_FOUND");
         if(c.rows[0].transfer_state!=="uploading"||c.rows[0].state==="verified"||new Date(c.rows[0].reservation_expires_at).getTime()<Date.now())throw new Error("NOT_UPLOADABLE");
         const size=Number(c.rows[0].plaintext_size_bytes)+16;
-        const a=await db.query("INSERT INTO chunk_upload_attempts(id,transfer_id,chunk_index,object_key,idempotency_key,expected_size_bytes,upload_expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes') RETURNING id,expected_size_bytes,upload_expires_at",[attemptId,id.data,index.data,key,idempotency,size]);
+        const a=await db.query("INSERT INTO chunk_upload_attempts(id,transfer_id,chunk_index,object_key,idempotency_key,expected_size_bytes,upload_expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes') RETURNING id,object_key,expected_size_bytes,upload_expires_at",[attemptId,id.data,index.data,key,idempotency,size]);
         return {...a.rows[0],contentType:c.rows[0].content_type};
       });
       authorizationStage="storage_url_signing";
