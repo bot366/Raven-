@@ -43,12 +43,12 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
     const userId = (request as UserRequest).authUser!.id;
     const parsed = z.object({
       label: z.string().trim().min(1).max(80),
-      keyAgreementPublicKey: (await import("zod")).z.string().min(40).max(48),
-      signingPublicKey: (await import("zod")).z.string().min(40).max(48),
-      fingerprint: (await import("zod")).z.string().regex(/^[a-f0-9]{64}$/),
-      accountKeyVersion: (await import("zod")).z.number().int().positive(),
-      challenge: (await import("zod")).z.string().min(40).max(64),
-      signature: (await import("zod")).z.string().min(80).max(100)
+      keyAgreementPublicKey: z.string().min(40).max(48),
+      signingPublicKey: z.string().min(40).max(48),
+      fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+      accountKeyVersion: z.number().int().positive(),
+      challenge: z.string().min(40).max(64),
+      signature: z.string().min(80).max(100)
     }).safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_device", message: "Device registration data is invalid." });
     const d = parsed.data;
@@ -94,7 +94,7 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
 
   app.post("/api/v1/devices/:deviceId/revoke", { preHandler: authenticate }, async (request, reply) => {
     const userId = (request as UserRequest).authUser!.id;
-    const params = (await import("zod")).z.object({ deviceId: (await import("zod")).z.string().uuid() }).safeParse(request.params);
+    const params = z.object({ deviceId: z.string().uuid() }).safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: "invalid_device", message: "Device identifier is invalid." });
     const changed = await pool.query(
       "UPDATE raven_devices SET revoked_at=now() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL RETURNING id",
@@ -107,10 +107,10 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
   app.post("/api/v1/device-links", { preHandler: authenticate, config: { rateLimit: { max: 5, timeWindow: "15 minutes" } } }, async (request, reply) => {
     const userId = (request as UserRequest).authUser!.id;
     const parsed = z.object({
-      label: z.z.string().trim().min(1).max(80),
-      keyAgreementPublicKey: z.z.string().min(40).max(48),
-      signingPublicKey: z.z.string().min(40).max(48),
-      fingerprint: z.z.string().regex(/^[a-f0-9]{64}$/)
+      label: z.string().trim().min(1).max(80),
+      keyAgreementPublicKey: z.string().min(40).max(48),
+      signingPublicKey: z.string().min(40).max(48),
+      fingerprint: z.string().regex(/^[a-f0-9]{64}$/)
     }).safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_link_request", message: "Device-link request is invalid." });
     const d = parsed.data, agreement = fromB64(d.keyAgreementPublicKey), signing = fromB64(d.signingPublicKey);
@@ -131,8 +131,8 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
 
   app.get("/api/v1/device-links/:requestId", { preHandler: authenticate }, async (request, reply) => {
     const userId = (request as UserRequest).authUser!.id;
-    const params = (await import("zod")).z.object({ requestId: (await import("zod")).z.string().uuid() }).safeParse(request.params);
-    const query = (await import("zod")).z.object({ secret: (await import("zod")).z.string().min(40).max(64) }).safeParse(request.query);
+    const params = z.object({ requestId: z.string().uuid() }).safeParse(request.params);
+    const query = z.object({ secret: z.string().min(40).max(64) }).safeParse(request.query);
     if (!params.success || !query.success) return reply.code(400).send({ error: "invalid_link_request", message: "Link request credentials are invalid." });
     const row = await pool.query(
       "SELECT status,expires_at,challenge,device_label,key_agreement_public_key,signing_public_key,device_fingerprint FROM raven_device_link_requests WHERE id=$1 AND user_id=$2 AND request_token_hash=$3",
@@ -149,12 +149,12 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
   app.post("/api/v1/device-links/:requestId/approve", { preHandler: authenticate, config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } }, async (request, reply) => {
     const userId = (request as UserRequest).authUser!.id;
     const parsed = z.object({
-      secret: z.z.string().min(40).max(64),
-      deviceId: z.z.string().uuid(),
-      signature: z.z.string().min(80).max(100),
-      envelopeEphemeralPublicKey: z.z.string().min(40).max(48),
-      envelopeNonce: z.z.string().min(16).max(24),
-      envelopeCiphertext: z.z.string().min(24).max(100000)
+      secret: z.string().min(40).max(64),
+      deviceId: z.string().uuid(),
+      signature: z.string().min(80).max(100),
+      envelopeEphemeralPublicKey: z.string().min(40).max(48),
+      envelopeNonce: z.string().min(16).max(24),
+      envelopeCiphertext: z.string().min(24).max(100000)
     }).safeParse({ ...(request.body as object), ...(request.params as object) });
     const requestId = (request.params as { requestId: string }).requestId;
     if (!parsed.success || !/^[0-9a-f-]{36}$/i.test(requestId)) return reply.code(400).send({ error: "invalid_approval", message: "Approval data is invalid." });
@@ -189,8 +189,8 @@ export function registerDeviceRoutes(app: FastifyInstance, authenticate: DeviceA
 
   app.post("/api/v1/device-links/:requestId/consume", { preHandler: authenticate }, async (request, reply) => {
     const userId = (request as UserRequest).authUser!.id;
-    const params = (await import("zod")).z.object({ requestId: (await import("zod")).z.string().uuid() }).safeParse(request.params);
-    const body = (await import("zod")).z.object({ secret: (await import("zod")).z.string().min(40).max(64) }).safeParse(request.body);
+    const params = z.object({ requestId: z.string().uuid() }).safeParse(request.params);
+    const body = z.object({ secret: z.string().min(40).max(64) }).safeParse(request.body);
     if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_link_request", message: "Link request credentials are invalid." });
     const result = await transaction(async client => {
       const row = await client.query(
