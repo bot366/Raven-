@@ -35,7 +35,7 @@ const bytes=(value:string)=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
 const formatBytes=(value:number)=>value<1024?value+" B":value<1024*1024?(value/1024).toFixed(1)+" KB":(value/1024/1024).toFixed(1)+" MB";
 
 export default function TransferDashboard({privateBundle,userId}:{privateBundle:PrivateBundle;userId:string}) {
-  const [recipientMode,setRecipientMode]=useState<"registered"|"guest">("registered");
+  const [recipientMode,setRecipientMode]=useState<"registered"|"guest">(() => window.localStorage.getItem("raven-default-recipient") === "guest" ? "guest" : "registered");
   const [recipientName,setRecipientName]=useState("");
   const [guestLink,setGuestLink]=useState("");
   const [guestSecret,setGuestSecret]=useState("");
@@ -256,7 +256,7 @@ export default function TransferDashboard({privateBundle,userId}:{privateBundle:
         </label>
         {recipient&&<div className="recipient-preview"><b>@{recipient.username}</b><span>Raven recipient · ready to receive</span></div>}
       </>:<p className="hint">Create a one-time guest link. The access link and decryption secret are separate; share the secret through a different trusted channel.</p>}
-      <label>Choose file<input type="file" onChange={e=>setFile(e.target.files?.[0]||null)} disabled={busy}/></label>
+      <label className="file-dropzone" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!busy&&e.dataTransfer.files?.[0])setFile(e.dataTransfer.files[0]);}}> <span className="file-drop-icon">↥</span><b>{file ? "Choose a different file" : "Choose a file or drop it here"}</b><small>{file ? file.name+" · "+formatBytes(file.size) : "Single file · up to 500 MB"}</small><input type="file" onChange={e=>setFile(e.target.files?.[0]||null)} disabled={busy}/></label>
       {file&&<p className="hint">{file.name} · {formatBytes(file.size)}</p>}
       {file&&checkpoints.filter(cp=>cp.ownerUserId===userId&&cp.fileName===file.name&&cp.fileSize===file.size&&cp.lastModified===file.lastModified).map(cp=><button key={cp.transferId} type="button" className="secondary" disabled={busy} onClick={()=>resumeSavedCheckpoint(cp)}>Resume saved transfer to @{cp.recipientUsername}</button>)}
       {guestLink&&<div className="recipient-preview"><b>Guest access link</b><code>{guestLink}</code><button type="button" className="secondary compact" onClick={()=>navigator.clipboard.writeText(guestLink)}>Copy link</button><b>Separate decryption secret</b><code>{guestSecret}</code><button type="button" className="secondary compact" onClick={()=>navigator.clipboard.writeText(guestSecret)}>Copy secret</button><small>Do not send the secret in the same message as the link. Raven stores only a hash of the access token, never this decryption secret.</small></div>}
