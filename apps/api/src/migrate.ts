@@ -10,7 +10,8 @@ const migrations=[
   "002_google_registration.sql",
   "003_stage1b_user_keys.sql",
   "004_stage2_transfer_foundation.sql",
-  "005_cleanup_job_idempotency.sql"
+  "005_cleanup_job_idempotency.sql",
+  "006_qr_device_linking.sql"
 ];
 
 const pool=new pg.Pool({
