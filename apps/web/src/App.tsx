@@ -110,6 +110,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [privateBundle, setPrivateBundle] = useState<PrivateBundle | null>(null);
   const [page, setPage] = useState<Page>("dashboard");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = window.localStorage.getItem("raven-theme");
     return saved === "light" || saved === "dark" ? saved : "system";
