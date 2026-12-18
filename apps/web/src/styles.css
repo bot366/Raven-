@@ -131,3 +131,21 @@ label{display:grid;gap:8px;font-size:13px;color:var(--text)}form{display:grid;ga
  .settings-detail-heading{display:block}.settings-detail{min-height:0}.settings-detail-body{padding:17px}
  .settings-search{max-width:none}.inline-edit{flex-wrap:wrap}.inline-edit input{flex:1}
 }
+
+
+/* Collapsible desktop navigation */
+.brand-home{display:flex;align-items:center;padding:0;border:0;background:transparent;color:inherit;text-align:left}
+.sidebar-brand{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sidebar-collapse{width:28px;height:28px;flex:0 0 28px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--muted);font-size:18px;line-height:1}
+.app-sidebar{transition:width .18s ease,padding .18s ease}
+.app-main{transition:margin-left .18s ease}
+.sidebar-collapsed .app-sidebar{width:82px;padding-left:14px;padding-right:14px}
+.sidebar-collapsed .app-main{margin-left:82px}
+.sidebar-collapsed .sidebar-brand{justify-content:center;flex-wrap:wrap}
+.sidebar-collapsed .brand-lockup>div:last-child,.sidebar-collapsed .workspace-label,.sidebar-collapsed .nav-item>span:not(.nav-icon),.sidebar-collapsed .sidebar-secure,.sidebar-collapsed .account-mini>span:not(.avatar){display:none}
+.sidebar-collapsed .brand-mark{width:42px;height:42px}
+.sidebar-collapsed .side-nav{margin-top:25px}
+.sidebar-collapsed .nav-item{justify-content:center;padding:13px 8px}
+.sidebar-collapsed .nav-icon{width:auto;font-size:19px}
+.sidebar-collapsed .account-mini{justify-content:center;padding:10px 0}
+@media(max-width:760px){.sidebar-collapse{display:none}.sidebar-collapsed .app-sidebar{width:100%;padding:7px 9px}.sidebar-collapsed .app-main{margin-left:0}.sidebar-collapsed .side-nav{margin-top:0}.sidebar-collapsed .nav-item>span{display:inline}.sidebar-collapsed .sidebar-brand{display:none}}
