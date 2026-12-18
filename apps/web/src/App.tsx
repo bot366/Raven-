@@ -164,9 +164,9 @@ export default function App() {
   ];
   const title: Record<Page, string> = { dashboard: "Dashboard", transfers: "Your transfers", security: "Security", settings: "Settings", admin: "Administration" };
 
-  return <div className="app-frame">
+  return <div className={"app-frame" + (sidebarCollapsed ? " sidebar-collapsed" : "")}>
     <aside className="app-sidebar">
-      <div className="sidebar-brand"><Brand/></div>
+      <div className="sidebar-brand"><button className="brand-home" onClick={() => setPage("dashboard")} aria-label="Raven home"><Brand compact={sidebarCollapsed}/></button><button className="sidebar-collapse" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>{sidebarCollapsed ? "›" : "‹"}</button></div>
       <div className="workspace-label">WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">{nav.map(item => <button key={item.id} className={page === item.id ? "nav-item active" : "nav-item"} onClick={() => { setPage(item.id); setError(""); }}><span className="nav-icon">{item.icon}</span><span>{item.label}</span>{item.id === "transfers" && <span className="nav-arrow">›</span>}</button>)}
         {(user.role === "super_admin" || user.role === "support_admin") && <button className={page === "admin" ? "nav-item active" : "nav-item"} onClick={() => setPage("admin")}><span className="nav-icon">▦</span><span>Administration</span></button>}
