@@ -149,3 +149,108 @@ label{display:grid;gap:8px;font-size:13px;color:var(--text)}form{display:grid;ga
 .sidebar-collapsed .nav-icon{width:auto;font-size:19px}
 .sidebar-collapsed .account-mini{justify-content:center;padding:10px 0}
 @media(max-width:760px){.sidebar-collapse{display:none}.sidebar-collapsed .app-sidebar{width:100%;padding:7px 9px}.sidebar-collapsed .app-main{margin-left:0}.sidebar-collapsed .side-nav{margin-top:0}.sidebar-collapsed .nav-item>span{display:inline}.sidebar-collapsed .sidebar-brand{display:none}}
+
+
+/* Raven workspace visual pass — shared polish across every signed-in page */
+.app-frame{background:var(--bg)}
+.app-sidebar{background:linear-gradient(180deg,var(--surface),color-mix(in srgb,var(--surface) 92%,var(--accent-soft)))}
+.sidebar-brand{padding-bottom:34px}
+.nav-item{min-height:44px;transition:background .16s ease,color .16s ease,transform .16s ease}
+.nav-item:active,.quick-action-card:active{transform:scale(.99)}
+.topbar{position:sticky;top:0;z-index:8;background:color-mix(in srgb,var(--surface) 94%,transparent);backdrop-filter:blur(14px)}
+.topbar-title h1{letter-spacing:-.045em}
+.page-content{padding-top:39px}
+.welcome-row{margin-bottom:30px}
+.welcome-row h1{max-width:720px}
+.quick-action-card{min-height:88px;transition:border-color .16s ease,transform .16s ease,box-shadow .16s ease}
+.quick-action-card:hover{box-shadow:0 14px 32px #1c376b12}
+.stat-card{min-height:135px;align-content:start;transition:transform .16s ease,border-color .16s ease}
+.stat-card:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--accent) 35%,var(--border))}
+.recent-card{padding:22px 24px}
+.card-heading{padding-bottom:15px;border-bottom:1px solid var(--border)}
+.activity-row{padding:14px 2px}
+.activity-row:last-child{padding-bottom:2px}
+.status-chip{text-transform:capitalize;font-weight:700}
+.status-chip[class*="failed"],.status-chip[class*="expired"],.status-chip[class*="cancelled"]{background:#b33c4b16;color:var(--red)}
+.dashboard-footnote{margin-top:10px;padding:17px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.page-intro{margin-bottom:25px}
+.page-intro h2{letter-spacing:-.05em}
+.transfer-page{max-width:1040px;margin:0 auto}
+.transfer-workspace{border-radius:17px;padding:25px}
+.workspace-heading{padding-bottom:17px;border-bottom:1px solid var(--border)}
+.workspace-heading h2{font-size:24px}
+.transfer-form{padding:20px 0}
+.transfer-form label{font-weight:700}
+.transfer-form input{min-height:44px}
+.transfer-form .inline-field>button{min-height:40px}
+.recipient-preview{border-color:color-mix(in srgb,var(--accent) 25%,var(--border))}
+.progress-area{padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--surface-soft)}
+.workspace-section{padding:19px;border:1px solid var(--border);border-radius:14px;background:var(--surface);box-shadow:var(--shadow)}
+.workspace-section h3{font:800 15px Manrope,sans-serif}
+.transfer-manager-toolbar{margin:0 0 12px}
+.transfer-row{padding:15px 2px}
+.transfer-row:last-child{border-bottom:0}
+.transfer-row>div{gap:6px}
+.transfer-row .secondary{align-self:center}
+.crypto-card{max-width:850px;margin:18px 0 0;padding:22px 24px}
+.crypto-card h2{font-size:20px}
+.security-view{max-width:100%;margin:0 auto}
+.security-note{line-height:1.65}
+.settings-hub{max-width:1120px;margin:0 auto}
+.settings-search{box-shadow:var(--shadow)}
+.settings-menu{position:sticky;top:112px}
+.settings-menu-item{min-height:62px}
+.settings-detail{overflow:hidden}
+.settings-detail-body{gap:22px}
+.settings-group{padding-bottom:18px;border-bottom:1px solid var(--border)}
+.settings-group:last-child{padding-bottom:0;border-bottom:0}
+.settings-choice,.settings-toggle-row{transition:border-color .15s ease,background .15s ease}
+.settings-choice:hover,.settings-toggle-row:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--border))}
+.settings-profile{padding:17px}
+.settings-profile-avatar{box-shadow:0 5px 14px #294fbd26}
+.admin-dashboard{max-width:1120px;margin:0 auto;padding:24px}
+.admin-dashboard>.section-title:first-child{padding-bottom:16px;border-bottom:1px solid var(--border)}
+.admin-dashboard>.section-title:not(:first-child){margin-top:25px}
+.admin-stats>div{background:var(--surface-soft);padding:17px;border-radius:13px}
+.admin-stats b{font:800 25px Manrope,sans-serif;letter-spacing:-.04em}
+.admin-dashboard .transfer-row{padding:15px 3px}
+.admin-dashboard .hint{margin-top:22px;padding:13px 15px;background:var(--surface-soft);border-radius:10px}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:2px}
+@media(max-width:900px){
+ .settings-menu{position:static}
+ .page-content{padding-top:28px}
+ .transfer-workspace{padding:20px}
+}
+@media(max-width:760px){
+ .topbar{position:relative}
+ .page-content{padding:24px 16px 34px}
+ .welcome-row{gap:17px}
+ .welcome-row h1{font-size:27px}
+ .quick-actions{grid-template-columns:1fr 1fr}
+ .quick-action-card{min-height:82px}
+ .stat-card{min-height:122px}
+ .recent-card{padding:17px}
+ .dashboard-footnote{padding:14px}
+ .transfer-workspace{padding:17px}
+ .workspace-section{padding:15px}
+ .settings-menu{position:static}
+ .admin-dashboard{padding:17px}
+}
+@media(max-width:480px){
+ .quick-actions{grid-template-columns:1fr}
+ .welcome-row h1{font-size:25px}
+ .stat-card{min-height:116px}
+ .stat-card strong{font-size:19px}
+ .card-heading h2{font-size:16px}
+ .workspace-heading{align-items:flex-start}
+ .storage-pill{white-space:normal}
+ .transfer-manager-toolbar{padding:12px}
+ .transfer-filter-list{gap:6px}
+ .transfer-filter{padding:7px 9px}
+ .crypto-card{padding:17px}
+ .admin-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .admin-stats>div{padding:12px}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
