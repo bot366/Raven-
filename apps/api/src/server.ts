@@ -3,6 +3,9 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
+import fastifyStatic from "@fastify/static";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { OAuth2Client, CodeChallengeMethod } from "google-auth-library";
 import { createHash, randomBytes, timingSafeEqual, createPublicKey, verify as verifySignature } from "node:crypto";
 import { z } from "zod";
@@ -10,6 +13,7 @@ import { pool, transaction } from "./db.js";
 import { config, isProduction } from "./config.js";
 import { createToken, hashToken } from "./security.js";
 import { registerTransferRoutes } from "./transfer-routes.js";
+import { startCleanupWorker } from "./cleanup.js";
 
 const COOKIE = isProduction ? "__Host-raven_session" : "raven_session";
 const OAUTH_STATE = isProduction ? "__Host-raven_oauth_state" : "raven_oauth_state";
@@ -97,7 +101,7 @@ export function buildServer() {
   const app = Fastify({
     logger: true,
     trustProxy: isProduction && config.TRUST_PROXY ? config.TRUST_PROXY : false,
-    bodyLimit: 65536
+    bodyLimit: 8 * 1024 * 1024 + 16
   });
   const google = new OAuth2Client(
     config.GOOGLE_CLIENT_ID || undefined,
@@ -110,9 +114,16 @@ export function buildServer() {
   app.register(cors, {
     origin: config.APP_ORIGIN,
     credentials: true,
-    methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"]
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
   });
   app.register(rateLimit, { global: true, max: 120, timeWindow: "1 minute" });
+  const frontendDist = fileURLToPath(new URL("../../web/dist/", import.meta.url));
+  app.register(fastifyStatic, { root: frontendDist, prefix: "/", wildcard: false });
+  app.get("/*", async (request, reply) => {
+    if (request.url.startsWith("/api/")) return reply.code(404).send({ error: "not_found", message: "API route not found." });
+    return reply.sendFile("index.html");
+  });
+  app.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: 8 * 1024 * 1024 + 16 }, (_request, body, done) => done(null, body));
 
   app.addHook("onRequest", async (request, reply) => {
     if (["GET", "HEAD", "OPTIONS"].includes(request.method) || request.url.startsWith("/health")) return;
@@ -230,7 +241,33 @@ export function buildServer() {
       setSessionCookie(reply, sessionToken);
       return reply.redirect(frontendPath(user.username ? "/dashboard" : "/onboarding"));
     } catch (error) {
-      request.log.warn({ error: error instanceof Error ? error.message : "Google OAuth failed" }, "Google sign-in failed");
+      const oauthError = error as {
+        message?: string;
+        code?: string;
+        response?: {
+          status?: number;
+          data?: { error?: string; error_description?: string };
+        };
+      };
+      const googleErrorCode = oauthError.response?.data?.error;
+      const safeGoogleErrorCodes = new Set([
+        "invalid_client", "invalid_grant", "unauthorized_client",
+        "invalid_request", "invalid_scope", "access_denied"
+      ]);
+      request.log.warn({
+        error: oauthError.message || "Google OAuth failed",
+        code: oauthError.code,
+        httpStatus: oauthError.response?.status,
+        googleError: googleErrorCode && safeGoogleErrorCodes.has(googleErrorCode)
+          ? googleErrorCode
+          : undefined,
+        googleErrorDescription: oauthError.response?.data?.error_description
+          ?.replace(/[\\r\\n\\t]/g, " ")
+          .slice(0, 240),
+        clientIdPresent: !!config.GOOGLE_CLIENT_ID,
+        clientSecretPresent: !!config.GOOGLE_CLIENT_SECRET,
+        redirectUri: config.GOOGLE_REDIRECT_URI
+      }, "Google sign-in failed");
       const reason = error instanceof Error && error.message === "GOOGLE_ACCOUNT_CONFLICT"
         ? "google_account_conflict"
         : error instanceof Error && error.message === "ACCOUNT_UNAVAILABLE"
@@ -275,7 +312,7 @@ export function buildServer() {
     ciphertext: z.string().min(24)
   });
   const keySetupSchema = z.object({
-    keyVersion: z.literal(1),
+    keyVersion: z.number().int().min(1).max(1000000),
     keyAgreementAlgorithm: z.literal("X25519"),
     keyAgreementPublicKey: z.string().min(40),
     signingAlgorithm: z.literal("Ed25519"),
@@ -296,7 +333,7 @@ export function buildServer() {
       "SELECT wrapper_type,format_version,kdf_algorithm,kdf_parameters,salt,nonce,ciphertext FROM user_key_wrappers WHERE user_key_id=$1",
       [key.id]
     );
-    const wrappers = Object.fromEntries(wrapperResult.rows.map(row => [row.wrapper_type, {
+    const wrappers = Object.fromEntries(wrapperResult.rows.map((row: { wrapper_type: string; format_version: number; kdf_algorithm: string; kdf_parameters: Record<string, unknown>; salt: Buffer; nonce: Buffer; ciphertext: Buffer }) => [row.wrapper_type, {
       formatVersion: row.format_version,
       kdfAlgorithm: row.kdf_algorithm,
       kdfParameters: row.kdf_parameters,
@@ -362,15 +399,23 @@ export function buildServer() {
       return reply.code(400).send({ error: "invalid_key_material", message: "The encryption key material has invalid lengths, algorithms or fingerprint." });
     }
     try {
-      await transaction(async client => {
+      const createdKeyVersion = await transaction(async client => {
         const existing = await client.query(
-          "SELECT id FROM user_keys WHERE user_id=$1 AND retired_at IS NULL FOR UPDATE",
+          "SELECT id,key_version FROM user_keys WHERE user_id=$1 AND retired_at IS NULL ORDER BY key_version DESC LIMIT 1 FOR UPDATE",
           [request.authUser!.id]
         );
-        if (existing.rowCount) throw new Error("KEY_ALREADY_EXISTS");
+        const nextVersion = existing.rowCount ? Number(existing.rows[0].key_version) + 1 : 1;
+        if (existing.rowCount) {
+          // Replacing the identity intentionally makes previously encrypted transfers
+          // addressed to the retired key unavailable. The old record remains for audit/history.
+          await client.query(
+            "UPDATE user_keys SET retired_at=now() WHERE id=$1",
+            [existing.rows[0].id]
+          );
+        }
         const inserted = await client.query(
-          "INSERT INTO user_keys(user_id,key_version,key_agreement_algorithm,key_agreement_public_key,signing_algorithm,signing_public_key,fingerprint) VALUES($1,1,'X25519',$2,'Ed25519',$3,$4) RETURNING id",
-          [request.authUser!.id, agreement, signing, data.fingerprint]
+          "INSERT INTO user_keys(user_id,key_version,key_agreement_algorithm,key_agreement_public_key,signing_algorithm,signing_public_key,fingerprint) VALUES($1,$2,'X25519',$3,'Ed25519',$4,$5) RETURNING id",
+          [request.authUser!.id, nextVersion, agreement, signing, data.fingerprint]
         );
         const keyId = inserted.rows[0].id;
         await client.query(
@@ -383,8 +428,9 @@ export function buildServer() {
             recoverySalt, recoveryNonce, recoveryCiphertext
           ]
         );
+        return nextVersion;
       });
-      return reply.code(201).send({ created: true, keyVersion: 1, fingerprint: data.fingerprint });
+      return reply.code(201).send({ created: true, keyVersion: createdKeyVersion, fingerprint: data.fingerprint });
     } catch (error) {
       if (error instanceof Error && error.message === "KEY_ALREADY_EXISTS") {
         return reply.code(409).send({ error: "key_already_exists", message: "An encryption identity already exists for this account." });
@@ -484,6 +530,76 @@ export function buildServer() {
     }
   }));
 
+  const requireAdmin = (request: FastifyRequest, reply: FastifyReply, minimum: "support_admin" | "super_admin" = "support_admin") => {
+    const role = request.authUser?.role;
+    const allowed = minimum === "super_admin" ? role === "super_admin" : role === "super_admin" || role === "support_admin";
+    if (!allowed) {
+      reply.code(403).send({ error: "admin_required", message: "You do not have permission to access this admin function." });
+      return false;
+    }
+    return true;
+  };
+
+  app.get("/api/v1/admin/overview", { preHandler: authenticate }, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
+    const [users, transfers, storage, cleanup] = await Promise.all([
+      pool.query("SELECT count(*)::int AS total,count(*) FILTER (WHERE status='active')::int AS active,count(*) FILTER (WHERE status='suspended')::int AS suspended FROM users"),
+      pool.query("SELECT count(*)::int AS total,count(*) FILTER (WHERE state='uploading')::int AS uploading,count(*) FILTER (WHERE state='ready')::int AS ready FROM transfers"),
+      pool.query("SELECT COALESCE(sum(committed_bytes),0)::bigint AS committed_bytes,COALESCE(sum(reserved_bytes),0)::bigint AS reserved_bytes FROM usage_accounts"),
+      pool.query("SELECT count(*)::int AS failed FROM cleanup_jobs WHERE status='failed'")
+    ]);
+    return {
+      users: users.rows[0],
+      transfers: transfers.rows[0],
+      storage: { committedBytes: Number(storage.rows[0].committed_bytes), reservedBytes: Number(storage.rows[0].reserved_bytes) },
+      failedCleanupJobs: cleanup.rows[0].failed
+    };
+  });
+
+  app.get("/api/v1/admin/users", { preHandler: authenticate }, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
+    const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: "invalid_limit", message: "The user-list limit is invalid." });
+    const result = await pool.query(
+      "SELECT u.id,u.email,u.username,u.role,u.status,u.created_at,p.name AS plan_name,COALESCE(a.committed_bytes,0)::bigint AS committed_bytes,COALESCE(a.reserved_bytes,0)::bigint AS reserved_bytes FROM users u JOIN plans p ON p.id=u.plan_id LEFT JOIN usage_accounts a ON a.user_id=u.id ORDER BY u.created_at DESC LIMIT $1",
+      [query.data.limit]
+    );
+    return { users: result.rows };
+  });
+
+  app.get("/api/v1/admin/audit", { preHandler: authenticate }, async (request, reply) => {
+    if (!requireAdmin(request, reply, "super_admin")) return;
+    const result = await pool.query(
+      "SELECT a.id,a.action,a.target_type,a.target_id,a.metadata,a.created_at,u.username AS actor_username FROM admin_audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.created_at DESC LIMIT 100"
+    );
+    return { entries: result.rows };
+  });
+
+  app.post("/api/v1/admin/users/:userId/status", { preHandler: authenticate }, async (request, reply) => {
+    if (!requireAdmin(request, reply, "super_admin")) return;
+    const params = z.object({ userId: z.string().uuid() }).safeParse(request.params);
+    const body = z.object({ status: z.enum(["active", "suspended"]) }).safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_admin_action", message: "The account status request is invalid." });
+    if (params.data.userId === request.authUser!.id) return reply.code(409).send({ error: "self_change_blocked", message: "You cannot change your own account status." });
+    const result = await transaction(async db => {
+      const target = await db.query("SELECT id,role,status FROM users WHERE id=$1 FOR UPDATE", [params.data.userId]);
+      if (!target.rowCount) return "NOT_FOUND";
+      if (target.rows[0].role === "super_admin") return "PROTECTED_ADMIN";
+      await db.query("UPDATE users SET status=$2,updated_at=now() WHERE id=$1", [params.data.userId, body.data.status]);
+      if (body.data.status === "suspended") {
+        await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", [params.data.userId]);
+      }
+      await db.query(
+        "INSERT INTO admin_audit_logs(actor_user_id,action,target_type,target_id,metadata) VALUES($1,$2,'user',$3,$4)",
+        [request.authUser!.id, body.data.status === "suspended" ? "user.suspended" : "user.reactivated", params.data.userId, JSON.stringify({ previousStatus: target.rows[0].status })]
+      );
+      return "UPDATED";
+    });
+    if (result === "NOT_FOUND") return reply.code(404).send({ error: "user_not_found", message: "The account was not found." });
+    if (result === "PROTECTED_ADMIN") return reply.code(403).send({ error: "protected_admin", message: "A Super Administrator account cannot be changed through this endpoint." });
+    return { updated: true, status: body.data.status };
+  });
+
   void registerTransferRoutes(app, { authenticate, getUserId: request => request.authUser!.id });
 
   app.setErrorHandler((error, request, reply) => {
@@ -496,7 +612,9 @@ export function buildServer() {
 
 if (process.env.NODE_ENV !== "test") {
   const app = buildServer();
-  app.listen({ port: config.PORT, host: "0.0.0.0" }).catch(error => {
+  app.listen({ port: config.PORT, host: "0.0.0.0" }).then(() => {
+    startCleanupWorker(app.log);
+  }).catch(error => {
     app.log.error(error);
     process.exit(1);
   });

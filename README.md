@@ -2,18 +2,22 @@
 
 Raven Works is a web application for secure, resumable large-file transfers over unreliable networks.
 
-**V1 architecture:** browser-side end-to-end encryption, Cloudflare R2 Standard object storage, PostgreSQL metadata, resumable 8 MiB chunks, asynchronous delivery and optional live delivery from verified chunks.
+**V1 architecture:** browser-side end-to-end encryption, S3-compatible object storage (Backblaze B2 first, Cloudflare R2 as a later provider), PostgreSQL metadata, resumable 8 MiB chunks, asynchronous delivery and optional live delivery from verified chunks.
 
 ## Current status
 
 - Stage 0 architecture and API contracts are documented in [docs/](docs/README.md).
-- Google account authentication and username onboarding are being implemented on `raven-v1-google-registration`.
-- Anyone can register with Google; after authentication they choose a unique Raven username.
-- Raven creates its own server-managed session. Existing Raven sessions do not depend on a live Google token.
-- Stage 1b browser encryption identity and Stage 2–4 transfer/storage foundations are in progress on `raven-v1-stages2-4-build`.
-- Stage 3 includes versioned chunk encryption and signed X25519 recipient envelopes; Stage 4 includes private R2 upload attempts and independent object verification.
-- Upload/download user experience, recipient onboarding and live-transfer UI remain later stages.
-- This branch is a feature proposal and is not deployed or merged to main.
+- Google account authentication and username onboarding are implemented on the feature branch.
+- Stage 1b browser encryption identity, Stage 2 database foundation and an initial registered-recipient transfer workspace are on `raven-v1-test-ready`.
+- Backblaze B2 is the current object-storage target through the S3-compatible adapter. Cloudflare R2 is supported as a future provider option.
+- Render + Neon + Backblaze deployment instructions are in [docs/RENDER_NEON_DEPLOYMENT.md](docs/RENDER_NEON_DEPLOYMENT.md).
+- Email delivery is intentionally disabled: no email verification, transfer emails, expiry reminders or Resend setup.
+- Live receive is supported by polling and downloading verified chunks while the sender is still uploading.
+- Guest links use a high-entropy access token plus a separate X25519 decryption secret; the sender can revoke guest access.
+- In-app notifications include received-file and expiry reminders; users can mark them as read.
+- A role-protected admin dashboard provides service summaries, account review, Super Administrator account suspension/reactivation and audit-log viewing.
+- Six-hour storage reconciliation records missing objects and queues orphaned objects for cleanup without blindly rewriting the usage ledger.
+- This is still a test branch, not a production-approved release; real B2 integration testing, security review, broader browser/network tests and further admin/recovery hardening remain.
 
 ## Core requirements
 
@@ -28,8 +32,8 @@ Raven Works is a web application for secure, resumable large-file transfers over
 
 - Frontend: React + TypeScript
 - Backend: Node.js + Fastify
-- Database: PostgreSQL
-- Object storage: Cloudflare R2 Standard
+- Database: PostgreSQL / Neon
+- Object storage: Backblaze B2 now; Cloudflare R2 later
 - Sessions: secure server-managed cookies
 - Live status: WebSockets, with REST/database state authoritative
 
@@ -37,14 +41,14 @@ Raven Works is a web application for secure, resumable large-file transfers over
 
 Requirements: Node.js 22+, npm 10+ and PostgreSQL 14+.
 
-1. Copy `.env.example` to `.env` and configure the database and Google OAuth values.
+1. Copy `.env.example` to `.env` and configure the database, Google OAuth and B2 values.
 2. Run `npm install`.
-3. Apply `apps/api/migrations/001_stage1a.sql` and then `apps/api/migrations/002_google_registration.sql` to a disposable local database.
+3. Run `npm run migrate --workspace @raven/api` to apply the versioned migrations.
 4. Run `npm run dev` for the API.
 5. Run `npm run dev:web` for the web application.
-6. Configure `VITE_API_BASE_URL` to point to the API origin.
+6. Configure `VITE_API_BASE_URL=http://localhost:4000` for local Vite development.
 
-See [Stage 2–4 implementation notes](docs/STAGE_2_4_IMPLEMENTATION.md), [transfer crypto protocol](docs/TRANSFER_CRYPTO_PROTOCOL_V1.md), and [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) and [Stage 1a implementation notes](docs/STAGE_1A_IMPLEMENTATION.md).
+For the Render + Neon + Backblaze B2 test deployment, follow [docs/RENDER_NEON_DEPLOYMENT.md](docs/RENDER_NEON_DEPLOYMENT.md).
 
 ## Documentation
 
@@ -52,8 +56,8 @@ Start with [docs/DESIGN.md](docs/DESIGN.md), then review the [database](docs/DAT
 
 ## Development safety
 
-- Never commit .env files, credentials, session cookies or user files.
-- Do not change the default branch, production database, storage bucket or deployment configuration without explicit approval.
+- Never commit `.env` files, credentials, session cookies or user files.
+- Do not change the default branch, production database, storage bucket or deployment without explicit approval.
 - Use feature branches and pull requests.
 - Stage migrations against a disposable test database first.
-- The cryptographic protocol and R2 promotion behavior require independent technical validation before production.
+- The cryptographic protocol and object-storage promotion behavior require independent technical validation before production.

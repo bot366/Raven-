@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { ed25519, x25519 } from "@noble/curves/ed25519";
-import { createTransferFileKey, encryptTransferChunk, decryptTransferChunk, createRecipientEnvelope, openRecipientEnvelope } from "../../web/src/transfer-crypto.ts";
+import { createTransferFileKey, encryptTransferChunk, decryptTransferChunk, createRecipientEnvelope, openRecipientEnvelope, wrapTransferFileKey, unwrapTransferFileKey } from "../../web/src/transfer-crypto.ts";
 
 const b64=(v:Uint8Array)=>Buffer.from(v).toString("base64");
 
@@ -15,6 +15,17 @@ describe("Raven transfer cryptographic protocol v1",()=>{
     const tampered={...chunk,ciphertext:new Uint8Array(chunk.ciphertext)};
     tampered.ciphertext[0]^=1;
     await assert.rejects(()=>decryptTransferChunk(fileKey,tampered));
+  });
+
+  it("wraps resumable file keys locally without persisting private keys",async()=>{
+    const privateKey=x25519.utils.randomSecretKey();
+    const otherPrivateKey=x25519.utils.randomSecretKey();
+    const fileKey=createTransferFileKey();
+    const wrapped=await wrapTransferFileKey(fileKey,b64(privateKey),"transfer-checkpoint-01");
+    const restored=await unwrapTransferFileKey(wrapped,b64(privateKey),"transfer-checkpoint-01");
+    assert.deepEqual(restored,fileKey);
+    await assert.rejects(()=>unwrapTransferFileKey(wrapped,b64(otherPrivateKey),"transfer-checkpoint-01"));
+    await assert.rejects(()=>unwrapTransferFileKey(wrapped,b64(privateKey),"different-transfer"));
   });
   it("wraps a file key to a recipient and authenticates the sender signature",async()=>{
     const recipientPrivate=x25519.utils.randomSecretKey();
