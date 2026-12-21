@@ -63,29 +63,45 @@ function DashboardHome({ user, onNavigate }: { user: User; onNavigate: (page: Pa
   );
   const bytes = (value: number) => value < 1024 ? value + " B" : value < 1024 * 1024 ? (value / 1024).toFixed(1) + " KB" : value < 1024 * 1024 * 1024 ? (value / 1024 / 1024).toFixed(1) + " MB" : (value / 1024 / 1024 / 1024).toFixed(2) + " GB";
   const active = [...summary.sent, ...summary.received].filter((item: any) => ["uploading", "ready"].includes(item.state)).length;
-
-  return <div className="dashboard-page">
-    <section className="welcome-row">
-      <div><p className="eyebrow">YOUR WORKSPACE</p><h1>Good to see you, {user.username}.</h1><p className="muted">Your files, transfers and activity — all in one place.</p></div>
-      <button className="primary-button" onClick={() => onNavigate("transfers")}><span>＋</span> Send files</button>
+  const completed = [...summary.sent, ...summary.received].filter((item: any) => ["completed", "downloaded"].includes(String(item.state).toLowerCase())).length;
+  const used = summary.usage.committedBytes || 0;
+  const reserved = summary.usage.reservedBytes || 0;
+  const storageTotal = used + reserved;
+  const storagePercent = storageTotal ? Math.min(100, Math.round(used / storageTotal * 100)) : 0;
+  const greeting = new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening";
+  return <div className="dashboard-page raven-dashboard">
+    <section className="dashboard-hero">
+      <div className="dashboard-hero-copy">
+        <span className="dashboard-overline"><span className="live-dot"/> YOUR PRIVATE WORKSPACE</span>
+        <h2>{greeting}, {user.username || "there"}.</h2>
+        <p>Everything you send, receive and keep with Raven — in one place.</p>
+        <div className="dashboard-hero-actions">
+          <button className="dashboard-hero-primary" onClick={() => onNavigate("transfers")}><span>↗</span> Send a file</button>
+          <button className="dashboard-hero-secondary" onClick={() => onNavigate("transfers")}><span>↓</span> Open inbox</button>
+        </div>
+      </div>
+      <div className="dashboard-hero-art" aria-hidden="true"><div className="hero-orbit hero-orbit-a"/><div className="hero-orbit hero-orbit-b"/><div className="hero-raven-mark">R</div><span className="hero-art-caption">RAVEN / WORKS</span></div>
     </section>
-    <section className="quick-actions">
-      <button className="quick-action-card" onClick={() => onNavigate("transfers")}><span className="action-icon send-icon">↗</span><span><b>Send files</b><small>Share with a Raven user or guest</small></span><span className="action-arrow">→</span></button>
-      <button className="quick-action-card" onClick={() => onNavigate("transfers")}><span className="action-icon receive-icon">↓</span><span><b>Receive files</b><small>Find files sent to your account</small></span><span className="action-arrow">→</span></button>
+    {error && <p className="error dashboard-error">{error}</p>}
+    <section className="dashboard-stat-grid" aria-label="Transfer overview">
+      <article className="dashboard-stat"><div className="dashboard-stat-top"><span className="dashboard-stat-icon blue">↗</span><span className="dashboard-stat-caption">ALL TIME</span></div><strong>{loading ? "—" : summary.sent.length}</strong><b>Sent transfers</b><small>Files you've shared</small></article>
+      <article className="dashboard-stat"><div className="dashboard-stat-top"><span className="dashboard-stat-icon violet">↓</span><span className="dashboard-stat-caption">INBOX</span></div><strong>{loading ? "—" : summary.received.length}</strong><b>Received files</b><small>Delivered to your account</small></article>
+      <article className="dashboard-stat"><div className="dashboard-stat-top"><span className="dashboard-stat-icon amber">◷</span><span className="dashboard-stat-caption">LIVE</span></div><strong>{loading ? "—" : active}</strong><b>Active transfers</b><small>Uploading or available</small></article>
+      <article className="dashboard-stat"><div className="dashboard-stat-top"><span className="dashboard-stat-icon green">✓</span><span className="dashboard-stat-caption">ALL TIME</span></div><strong>{loading ? "—" : completed}</strong><b>Completed</b><small>Successfully delivered</small></article>
     </section>
-    <section className="stat-grid">
-      <article className="stat-card"><span className="stat-icon">⇧</span><span className="stat-label">Sent transfers</span><strong>{loading ? "—" : summary.sent.length}</strong><small>All time</small></article>
-      <article className="stat-card"><span className="stat-icon">⇩</span><span className="stat-label">Received files</span><strong>{loading ? "—" : summary.received.length}</strong><small>In your inbox</small></article>
-      <article className="stat-card"><span className="stat-icon">◷</span><span className="stat-label">Active transfers</span><strong>{loading ? "—" : active}</strong><small>Uploading or available</small></article>
-      <article className="stat-card"><span className="stat-icon">▤</span><span className="stat-label">Storage in use</span><strong>{loading ? "—" : bytes(summary.usage.committedBytes)}</strong><small>{bytes(summary.usage.reservedBytes)} reserved</small></article>
+    <section className="dashboard-main-grid">
+      <div className="dashboard-activity-panel">
+        <div className="dashboard-section-heading"><div><span className="dashboard-overline">YOUR FILE MOVEMENT</span><h3>Recent transfers</h3><p>Keep track of what is moving through Raven.</p></div><button className="dashboard-link" onClick={() => onNavigate("transfers")}>All transfers <span>→</span></button></div>
+        {loading ? <div className="dashboard-loading"><span className="loading-mark"/>Loading your transfers…</div> : all.length === 0 ? <div className="dashboard-empty"><span className="dashboard-empty-icon">⇄</span><b>Your transfer activity starts here</b><p>Send a file to another Raven user or create a guest link to share with anyone.</p><button className="dashboard-hero-primary" onClick={() => onNavigate("transfers")}>Start a transfer <span>→</span></button></div> :
+          <div className="dashboard-transfer-list">{all.slice(0, 7).map((item: any, index: number) => <div className="dashboard-transfer-item" key={item.id}><span className={"dashboard-file-icon file-tone-" + (index % 4)}>▤</span><div className="dashboard-transfer-details"><b>{item.file_name || "Untitled file"}</b><small>{item.sender_username ? "From @" + item.sender_username : item.recipient_username ? "To @" + item.recipient_username : "Raven transfer"} · {item.created_at ? new Date(item.created_at).toLocaleDateString() : "Recently"}</small></div><span className={"dashboard-status status-" + String(item.state || "pending").toLowerCase()}>{item.state || "Pending"}</span></div>)}</div>}
+      </div>
+      <aside className="dashboard-side-column">
+        <section className="dashboard-storage-card"><div className="dashboard-section-heading compact"><div><span className="dashboard-overline">CLOUD STORAGE</span><h3>Storage overview</h3></div><span className="dashboard-storage-icon">▤</span></div><strong className="dashboard-storage-number">{loading ? "—" : bytes(used)}</strong><p>Committed storage used</p><div className="dashboard-storage-track"><span style={{width: storagePercent + "%"}}/></div><div className="dashboard-storage-meta"><span>Used</span><b>{storagePercent}%</b></div><div className="dashboard-storage-meta"><span>Reserved for transfers</span><b>{loading ? "—" : bytes(reserved)}</b></div><button className="dashboard-link" onClick={() => onNavigate("settings")}>Storage settings <span>→</span></button></section>
+        <section className="dashboard-security-card"><div className="dashboard-security-symbol">◇</div><div><span className="dashboard-overline">PRIVATE BY DESIGN</span><h3>Your files stay yours.</h3><p>Raven protects file contents before they leave your browser.</p><button className="dashboard-link" onClick={() => onNavigate("security")}>Review security <span>→</span></button></div></section>
+        <section className="dashboard-shortcut-card"><div className="dashboard-shortcut-icon">♧</div><div><b>Account settings</b><p>Manage your profile and preferences.</p><button className="dashboard-link" onClick={() => onNavigate("settings")}>Open settings <span>→</span></button></div></section>
+      </aside>
     </section>
-    <section className="content-card recent-card">
-      <div className="card-heading"><div><p className="eyebrow">RECENT ACTIVITY</p><h2>Recent transfers</h2></div><button className="text-button" onClick={() => onNavigate("transfers")}>View all <span>→</span></button></div>
-      {error && <p className="error">{error}</p>}
-      {loading ? <p className="muted">Loading your activity…</p> : all.length === 0 ? <div className="empty-state"><span>⇄</span><b>No transfers yet</b><p>Your sent and received files will show up here.</p><button className="secondary-button" onClick={() => onNavigate("transfers")}>Start your first transfer</button></div> :
-        <div className="activity-list">{all.slice(0, 6).map((item: any) => <div className="activity-row" key={item.id}><span className="file-icon">▧</span><div className="activity-main"><b>{item.file_name}</b><small>{item.sender_username ? "From @" + item.sender_username : item.recipient_username ? "To @" + item.recipient_username : "File transfer"}</small></div><span className={"status-chip status-" + String(item.state).toLowerCase()}>{item.state}</span></div>)}</div>}
-    </section>
-    <div className="dashboard-footnote"><span className="secure-icon">◇</span><span><b>Your files stay private.</b> Raven encrypts files in your browser before they are uploaded.</span><button className="text-button" onClick={() => onNavigate("security")}>Security settings →</button></div>
+    <div className="dashboard-bottom-note"><span>✦</span><p><b>Built for unreliable networks.</b> Raven keeps transfers resumable when your connection drops.</p><span className="dashboard-note-status"><i/> READY WHEN YOU ARE</span></div>
   </div>;
 }
 
