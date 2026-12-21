@@ -195,6 +195,7 @@ export default function App() {
         {page === "dashboard" && <DashboardHome user={user} onNavigate={setPage}/>} 
         {page === "transfers" && <div className="transfer-page"><div className="page-intro"><div><p className="eyebrow">SEND AND RECEIVE</p><h2>Files on the move.</h2><p className="muted">Send to a Raven user or create a private guest link. Incoming files appear below.</p></div><span className="privacy-badge">◇ Encrypted in browser</span></div>{privateBundle ? <TransferDashboard privateBundle={privateBundle} userId={user.id}/> : <div className="unlock-prompt"><div className="unlock-icon">↻</div><div><b>Preparing your transfers…</b><p>Raven is preparing this browser automatically.</p></div></div>}</div>}
         {page === "settings" && <SettingsPage user={user} theme={theme} onThemeChange={setTheme} onLogout={logout}/>} 
+        <div className="security-setup-wrap hidden-view" aria-hidden="true"><EncryptionSetup userId={user.id} onUnlocked={handleEncryptionUnlock}/></div>
         {page === "admin" && (user.role === "super_admin" || user.role === "support_admin") && <AdminDashboard role={user.role}/>} 
         {notice && <p className="notice">{notice}</p>}
       </div>
