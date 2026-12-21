@@ -16,7 +16,7 @@ type User = {
   planId: string;
   onboardingCompleted: boolean;
 };
-type Page = "dashboard" | "transfers" | "security" | "settings" | "admin";
+type Page = "dashboard" | "transfers" | "settings" | "admin";
 type Theme = "light" | "dark" | "system";
 
 async function request(path: string, body?: unknown) {
@@ -97,7 +97,7 @@ function DashboardHome({ user, onNavigate }: { user: User; onNavigate: (page: Pa
       </div>
       <aside className="dashboard-side-column">
         <section className="dashboard-storage-card"><div className="dashboard-section-heading compact"><div><span className="dashboard-overline">CLOUD STORAGE</span><h3>Storage overview</h3></div><span className="dashboard-storage-icon">▤</span></div><strong className="dashboard-storage-number">{loading ? "—" : bytes(used)}</strong><p>Committed storage used</p><div className="dashboard-storage-track"><span style={{width: storagePercent + "%"}}/></div><div className="dashboard-storage-meta"><span>Used</span><b>{storagePercent}%</b></div><div className="dashboard-storage-meta"><span>Reserved for transfers</span><b>{loading ? "—" : bytes(reserved)}</b></div><button className="dashboard-link" onClick={() => onNavigate("settings")}>Storage settings <span>→</span></button></section>
-        <section className="dashboard-security-card"><div className="dashboard-security-symbol">◇</div><div><span className="dashboard-overline">PRIVATE BY DESIGN</span><h3>Your files stay yours.</h3><p>Raven protects file contents before they leave your browser.</p><button className="dashboard-link" onClick={() => onNavigate("security")}>Review security <span>→</span></button></div></section>
+        <section className="dashboard-security-card"><div className="dashboard-security-symbol">◇</div><div><span className="dashboard-overline">PRIVATE BY DESIGN</span><h3>Your files stay yours.</h3><p>Raven protects file contents before they leave your browser.</p><span className="dashboard-security-footnote">Protection runs automatically in the background.</span></div></section>
         <section className="dashboard-shortcut-card"><div className="dashboard-shortcut-icon">♧</div><div><b>Account settings</b><p>Manage your profile and preferences.</p><button className="dashboard-link" onClick={() => onNavigate("settings")}>Open settings <span>→</span></button></div></section>
       </aside>
     </section>
@@ -172,42 +172,34 @@ export default function App() {
 
   if (!user.onboardingCompleted || !user.username) return <main className="onboarding-screen"><Brand/><section className="onboarding-card"><p className="eyebrow">ONE LAST STEP</p><h1>Choose your Raven username.</h1><p className="muted">This is how other people will find you on Raven. Your username must be unique.</p><form onSubmit={chooseUsername}><label>Raven username<input autoFocus autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} minLength={3} maxLength={24} pattern="[A-Za-z0-9][A-Za-z0-9_-]{1,22}[A-Za-z0-9]" placeholder="e.g. raven_user" required/></label><p className="hint">3–24 characters. Letters, numbers, underscores and hyphens.</p><button className="primary-button" disabled={saving}>{saving ? "Saving…" : "Continue →"}</button></form>{error && <p className="error">{error}</p>}<button className="text-button" onClick={logout}>Sign out</button></section></main>;
 
-  const nav: { id: Page; label: string; icon: string }[] = [
-    { id: "dashboard", label: "Dashboard", icon: "⌂" },
-    { id: "transfers", label: "Transfers", icon: "⇄" },
-    { id: "security", label: "Security", icon: "◇" },
-    { id: "settings", label: "Settings", icon: "⚙" }
+  const nav: { id: Page; label: string; icon: string; hint: string }[] = [
+    { id: "dashboard", label: "Home", icon: "⌂", hint: "Your workspace overview" },
+    { id: "transfers", label: "Transfers", icon: "⇄", hint: "Send and receive files" }
   ];
-  const title: Record<Page, string> = { dashboard: "Dashboard", transfers: "Your transfers", security: "Security", settings: "Settings", admin: "Administration" };
+  const title: Record<Page, string> = { dashboard: "Home", transfers: "Transfers", settings: "Settings", admin: "Administration" };
 
-  return <div className={"app-frame" + (sidebarCollapsed ? " sidebar-collapsed" : "")}>
-    <aside className="app-sidebar">
+  return <div className={"app-frame raven-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")}>
+    <aside className="app-sidebar raven-sidebar">
       <div className="sidebar-brand"><button className="brand-home" onClick={() => setPage("dashboard")} aria-label="Raven home"><Brand compact={sidebarCollapsed}/></button><button className="sidebar-collapse" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>{sidebarCollapsed ? "›" : "‹"}</button></div>
-      <div className="workspace-label">WORKSPACE</div>
-      <nav className="side-nav" aria-label="Main navigation">{nav.map(item => <button key={item.id} className={page === item.id ? "nav-item active" : "nav-item"} onClick={() => { setPage(item.id); setError(""); }}><span className="nav-icon">{item.icon}</span><span>{item.label}</span>{item.id === "transfers" && <span className="nav-arrow">›</span>}</button>)}
-        {(user.role === "super_admin" || user.role === "support_admin") && <button className={page === "admin" ? "nav-item active" : "nav-item"} onClick={() => setPage("admin")}><span className="nav-icon">▦</span><span>Administration</span></button>}
-      </nav>
-      <div className="sidebar-bottom"><div className="sidebar-secure"><span>◇</span><div><b>Protected by Raven</b><small>End-to-end encryption</small></div></div><button className="account-mini" onClick={() => setPage("settings")}><span className="avatar">{(user.username || "R").slice(0, 1).toUpperCase()}</span><span><b>@{user.username}</b><small>Personal account</small></span><span className="account-more">···</span></button></div>
+      <div className="sidebar-workspace"><span className="workspace-avatar">R</span><div className="workspace-copy"><b>Personal workspace</b><small>Raven Works</small></div><span className="workspace-chevron">⌄</span></div>
+      <div className="sidebar-group-label">WORKSPACE</div>
+      <nav className="side-nav raven-side-nav" aria-label="Workspace navigation">{nav.map(item => <button key={item.id} title={sidebarCollapsed ? item.label : undefined} className={page === item.id ? "nav-item active" : "nav-item"} onClick={() => { setPage(item.id); setError(""); }}><span className="nav-icon">{item.icon}</span><span className="nav-copy"><b>{item.label}</b><small>{item.hint}</small></span>{page === item.id && <span className="nav-active-mark"/>}</button>)}</nav>
+      <div className="sidebar-tools-label">PREFERENCES</div>
+      <nav className="side-nav raven-side-nav" aria-label="Preferences navigation"><button title={sidebarCollapsed ? "Settings" : undefined} className={page === "settings" ? "nav-item active" : "nav-item"} onClick={() => setPage("settings")}><span className="nav-icon">⚙</span><span className="nav-copy"><b>Settings</b><small>Account and preferences</small></span>{page === "settings" && <span className="nav-active-mark"/>}</button>{(user.role === "super_admin" || user.role === "support_admin") && <button title={sidebarCollapsed ? "Administration" : undefined} className={page === "admin" ? "nav-item active" : "nav-item"} onClick={() => setPage("admin")}><span className="nav-icon">▦</span><span className="nav-copy"><b>Administration</b><small>Platform management</small></span>{page === "admin" && <span className="nav-active-mark"/>}</button>}</nav>
+      <div className="sidebar-spacer"/>
+      <div className="sidebar-bottom"><div className="sidebar-secure"><span>◇</span><div><b>Private by design</b><small>Protection runs automatically</small></div></div><button className="account-mini raven-account-mini" onClick={() => setPage("settings")}><span className="avatar">{(user.username || "R").slice(0, 1).toUpperCase()}</span><span className="account-copy"><b>@{user.username}</b><small>Personal account</small></span><span className="account-more">···</span></button></div>
     </aside>
-    <main className="app-main">
-      <header className="topbar"><div className="topbar-title"><span className="topbar-kicker">RAVEN WORKS</span><h1>{title[page]}</h1></div><div className="topbar-actions"><span className="connection-pill"><span className="live-dot"/> All systems ready</span><button className="topbar-avatar" onClick={() => setPage("settings")} aria-label="Open account settings">{(user.username || "R").slice(0, 1).toUpperCase()}</button></div></header>
-      <div className="page-content">
-        {page === "dashboard" && <DashboardHome user={user} onNavigate={setPage}/>}
+    <main className="app-main raven-main">
+      <header className="topbar raven-topbar"><div className="mobile-brand"><button className="brand-home" onClick={() => setPage("dashboard")} aria-label="Raven home"><Brand/></button></div><div className="topbar-title"><span className="topbar-kicker">YOUR WORKSPACE</span><h1>{title[page]}</h1></div><div className="topbar-actions"><span className="connection-pill"><span className="live-dot"/> Connected</span><button className="topbar-avatar" onClick={() => setPage("settings")} aria-label="Open account settings">{(user.username || "R").slice(0, 1).toUpperCase()}</button></div></header>
+      <div className="page-content raven-page-content">
+        {page === "dashboard" && <DashboardHome user={user} onNavigate={setPage}/>} 
         {page === "transfers" && <div className="transfer-page"><div className="page-intro"><div><p className="eyebrow">SEND AND RECEIVE</p><h2>Files on the move.</h2><p className="muted">Send to a Raven user or create a private guest link. Incoming files appear below.</p></div><span className="privacy-badge">◇ Encrypted in browser</span></div>{privateBundle ? <TransferDashboard privateBundle={privateBundle} userId={user.id}/> : <div className="unlock-prompt"><div className="unlock-icon">↻</div><div><b>Preparing your transfers…</b><p>Raven is preparing this browser automatically.</p></div></div>}</div>}
-        {page === "security" && <div className="raven-security-page">
-          <section className="security-hero"><div><span className="dashboard-overline">RAVEN SECURITY CENTRE</span><h2>Your privacy comes first.</h2><p>Understand how Raven protects your transfers and manage the security setup on this browser.</p></div><div className="security-hero-mark">◇</div></section>
-          <section className="security-overview-grid">
-            <article className="security-overview-card"><span className="security-overview-icon">▣</span><div><b>Browser-side protection</b><p>File encryption happens in your browser before encrypted chunks are sent to Raven storage.</p></div><span className="security-state">ENABLED BY DESIGN</span></article>
-            <article className="security-overview-card"><span className="security-overview-icon">◎</span><div><b>Separate account identity</b><p>Your Google sign-in and your file-protection identity serve different purposes.</p></div><span className="security-state">SEPARATE</span></article>
-          </section>
-          <section className="security-info-grid"><article><span>01</span><div><b>Files are protected before upload</b><p>The server receives encrypted file data rather than the original file contents.</p></div></article><article><span>02</span><div><b>Transfer keys are recipient-specific</b><p>Raven uses recipient key information when preparing a transfer.</p></div></article><article><span>03</span><div><b>Device approvals are a separate feature</b><p>Full QR-based new-device approval and session management still need backend support.</p></div></article></section>
-        </div>}
-        <div className={page === "security" ? "security-setup-wrap" : "security-setup-wrap hidden-view"}><div className="security-section-heading"><div><span className="dashboard-overline">THIS BROWSER</span><h3>Protection setup</h3><p>Raven handles the technical setup here. You don't need a separate encryption password.</p></div></div><EncryptionSetup userId={user.id} onUnlocked={handleEncryptionUnlock}/></div>
-        {page === "settings" && <SettingsPage user={user} theme={theme} onThemeChange={setTheme} onLogout={logout}/>}
-        {page === "admin" && (user.role === "super_admin" || user.role === "support_admin") && <AdminDashboard role={user.role}/>}
+        {page === "settings" && <SettingsPage user={user} theme={theme} onThemeChange={setTheme} onLogout={logout}/>} 
+        {page === "admin" && (user.role === "super_admin" || user.role === "support_admin") && <AdminDashboard role={user.role}/>} 
         {notice && <p className="notice">{notice}</p>}
       </div>
       <footer className="app-footer"><span>RAVEN WORKS</span><span>Secure file transfer, anywhere.</span><span>Version 1 · Preview</span></footer>
     </main>
+    <nav className="mobile-bottom-nav" aria-label="Mobile navigation"><button className={page === "dashboard" ? "mobile-nav-item active" : "mobile-nav-item"} onClick={() => setPage("dashboard")}><span>⌂</span><small>Home</small></button><button className={page === "transfers" ? "mobile-nav-item active send-nav" : "mobile-nav-item send-nav"} onClick={() => setPage("transfers")}><span>↗</span><small>Send</small></button><button className={page === "transfers" ? "mobile-nav-item active" : "mobile-nav-item"} onClick={() => setPage("transfers")}><span>⇄</span><small>Transfers</small></button><button className={page === "settings" ? "mobile-nav-item active" : "mobile-nav-item"} onClick={() => setPage("settings")}><span>⚙</span><small>Settings</small></button></nav>
   </div>;
 }
